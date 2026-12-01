@@ -14,8 +14,8 @@ function failure(error) {
 function createHumanDispatcher(ctx, services) {
   const { dispatch, workData, transfer, maintenance, desktopPet, libraries, usage, external } = services;
   const ensureReady = () => maintenance?.ensureReady();
-  const dispatchRpc = async (payload, signal, admitted = false) => {
-    if (libraries && !admitted && !String(record(payload) ? payload.action : "").startsWith("library.") && !String(record(payload) ? payload.action : "").startsWith("usage.")) return libraries.use(() => dispatchRpc(payload, signal, true)).catch(failure);
+  const dispatchRpc = async (payload, signal, admitted = false, rpcId) => {
+    if (libraries && !admitted && !String(record(payload) ? payload.action : "").startsWith("library.") && !String(record(payload) ? payload.action : "").startsWith("usage.")) return libraries.use(() => dispatchRpc(payload, signal, true, rpcId)).catch(failure);
     try {
       signal.throwIfAborted();
       if (!record(payload) || !HUMAN_ACTIONS.includes(payload.action)) throw invalid("\u65E0\u6548\u7684\u50AC\u66F4\u59EC\u64CD\u4F5C");
@@ -25,10 +25,12 @@ function createHumanDispatcher(ctx, services) {
       if (action.startsWith("usage.")) {
         if (!usage) throw invalid("\u8BB0\u8D26\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
         delete args.__libraryRoot;
+        delete args.__libraryEpoch;
         return { ok: true, value: await usage.dispatch(action, args) };
       }
-      if (args.__libraryRoot && args.__libraryRoot !== services.dataRoot) throw Object.assign(new Error("\u4F5C\u54C1\u5E93\u5DF2\u5207\u6362\uFF0C\u65E7\u9875\u9762\u7684\u7F16\u8F91\u5DF2\u4FDD\u7559\uFF0C\u8BF7\u5237\u65B0\u540E\u7EE7\u7EED"), { code: "LIBRARY_CHANGED" });
+      if (args.__libraryRoot && args.__libraryRoot !== services.dataRoot || args.__libraryEpoch !== void 0 && args.__libraryEpoch !== libraries?.libraryEpoch) throw Object.assign(new Error("\u4F5C\u54C1\u5E93\u5DF2\u5207\u6362\uFF0C\u65E7\u9875\u9762\u7684\u7F16\u8F91\u5DF2\u4FDD\u7559\uFF0C\u8BF7\u5237\u65B0\u540E\u7EE7\u7EED"), { code: "LIBRARY_CHANGED" });
       delete args.__libraryRoot;
+      delete args.__libraryEpoch;
       if (action.startsWith("external.")) {
         if (!external) throw invalid("\u5916\u90E8\u8FDE\u63A5\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
         if (action === "external.create") await ensureReady();
@@ -44,8 +46,12 @@ function createHumanDispatcher(ctx, services) {
       if (!action.startsWith("library.") && !action.startsWith("transfer.") && !["activity.today", "activity.stats", "pet.desktop", "novel.list", "novel.create", "novel.import", "legacy.preview", "settings.get", "maintenance.status", "maintenance.verify", "workspace.status", "workspace.export", "workspace.preview", "workspace.import"].includes(action) && !sessionId) {
         throw Object.assign(new Error("\u8BF7\u9009\u62E9\u4E00\u4E2A DSH \u4F1A\u8BDD"), { code: "SESSION_REQUIRED" });
       }
+      if (rpcId && services.exportResponse && ["workspace.export", "novel.export", "transfer.export"].includes(action)) {
+        await ensureReady();
+        return { ok: true, value: await services.exportResponse(services.dataRoot, action, args, { kind: "human", sessionId }, rpcId, signal) };
+      }
       if (action === "settings.get") {
-        return { ok: true, value: { dataRoot: services.dataRoot, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies["@deepseek-ai/dsh-tools"] } };
+        return { ok: true, value: { dataRoot: services.dataRoot, libraryEpoch: libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies["@deepseek-ai/dsh-tools"] } };
       }
       if (action.startsWith("library.")) {
         if (!libraries) throw invalid("\u4F5C\u54C1\u5E93\u7BA1\u7406\u670D\u52A1\u672A\u521D\u59CB\u5316");
@@ -94,6 +100,10 @@ function createHumanDispatcher(ctx, services) {
         return { ok: true, value: action === "workspace.preview" ? await workData.preview(args.backup) : await workData.import(args.backup) };
       }
       await ensureReady();
+      if (action === "workbench.view") {
+        if (!services.workbenchView) throw invalid("\u5DE5\u4F5C\u53F0\u8BFB\u53D6\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
+        return { ok: true, value: await services.workbenchView(args, { kind: "human", sessionId }, signal) };
+      }
       if (action === "pet.desktop") {
         return { ok: true, value: desktopPet ? await desktopPet.sync({ ...args, sessionId: sessionId || "" }) : { supported: false, available: false } };
       }

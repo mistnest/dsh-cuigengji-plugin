@@ -24,3 +24,18 @@ jobs:
         run: |
           npm pack --ignore-scripts --dry-run --json > "$RUNNER_TEMP/cuigengji-pack.json"
           node scripts/audit-release.mjs "$RUNNER_TEMP/cuigengji-pack.json"
+
+  storage-kernel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/storage-lock.test.js tests/snapshot-consistency.test.js

@@ -1,3 +1,4 @@
+import {exportResponse} from './composition/export-response.ts';
 import type {} from '@deepseek-ai/dsh-skill';
 import {manageConnections} from './modules/access/dsh/connections.ts';
 import type {Context} from '@deepseek-ai/cordis';
@@ -62,8 +63,7 @@ export async function apply(ctx: Context, config: RuntimeConfig = {}) {
     await editConfig(current=>({...current,dataRoot,recentLibraries}));
   }:undefined});
   const store=libraries.proxy('store'),maintenance=libraries.proxy('maintenance');
-  const audit = (sessionId: string | undefined, value: Row) => store.appendSessionAudit(sessionId, value);
-  const sessionPolicy = createSessionPolicy({ store, audit, ready: () => maintenance.ensureReady() });
+  const sessionPolicy = createSessionPolicy({ store, use:fn=>libraries.use(fn),ready: () => maintenance.ensureReady(),chatReady:()=>maintenance.readyForChat(),invalidate:error=>maintenance.invalidate(error) });
   const externalRoot=configured(config.externalRoot)||process.env.CUIGENGJI_EXTERNAL_ROOT||join(process.env.DSH_HOME||join(homedir(),'.dsh'),'cuigengji','external');
   const dispatch=(action: string,args: Row,actor: Row)=>libraries.use(async()=>{
     if(action.startsWith('external.')){
@@ -74,7 +74,7 @@ export async function apply(ctx: Context, config: RuntimeConfig = {}) {
   });
   const guidanceDispatch = (action: string, args: Row, actor: Row) => libraries.use(async()=>{
     return action === 'guidance.read'
-      ? readGuidance({ store, actor, resolveBinding: sessionPolicy.resolveBinding, section: args?.section, novelId: args?.novelId })
+      ? readGuidance({ store:{dispatch:sessionPolicy.dispatch} as typeof store, actor, resolveBinding: sessionPolicy.resolveBinding, section: args?.section, novelId: args?.novelId })
       : sessionPolicy.dispatch(action, args, actor);
   });
   const memory = new MemoryBridge(store,{dispatch: guidanceDispatch,resolveNovel:(...args: Parameters<typeof sessionPolicy.resolveNovel>)=>libraries.use(()=>sessionPolicy.resolveNovel(...args)),resolveBinding:(...args: Parameters<typeof sessionPolicy.resolveBinding>)=>libraries.use(()=>sessionPolicy.resolveBinding(...args))});
@@ -86,22 +86,24 @@ export async function apply(ctx: Context, config: RuntimeConfig = {}) {
   const usage=new UsageService(usageRoot,ctx);
   const external=createExternalAccess(libraries,{root:externalRoot,connectorPath:fileURLToPath(new URL('./modules/access/mcp/external-server.ts',import.meta.url)),environment:process.versions["electron"]||process.env.ELECTRON_RUN_AS_NODE==='1'?{ELECTRON_RUN_AS_NODE:'1'}:{}});
   ctx.effect(()=>()=>external.close());
-  let pet=new DesktopPet(store.root,dispatch,{usage});
+  const petOptions={usage,view:<T>(read:()=>Promise<T>)=>libraries.use(()=>store.withPublishedView(read))};
+  let pet=new DesktopPet(store.root,dispatch,petOptions);
   const desktopPet={sync:(args: Row)=>pet.sync(args)};
-  libraries.configure({busy:sessionPolicy.isWriting,changed:async()=>{
+  const drainActivity=registerConversationActivity(ctx,libraries,()=>maintenance.readyForChat());
+  libraries.configure({drain:drainActivity,busy:sessionPolicy.isWriting,changed:async()=>{
     await Promise.all([...memory.sessions.keys()].map(id=>memory.disconnect(id)));
-    await pet.close();pet=new DesktopPet(store.root,dispatch,{usage});
-    sessionPolicy.clearFocusCache();
+    await pet.close();pet=new DesktopPet(store.root,dispatch,petOptions);
+    await sessionPolicy.clearFocusCache();
   }});
   ctx.effect(()=>()=>pet.close());
-  registerRpcRoute(ctx,{dispatch,get dataRoot(){return store.root;},workData,transfer:libraries.proxy('transfer'),maintenance,desktopPet,libraries,usage,external});
+  registerRpcRoute(ctx,{dispatch,exportResponse,workbenchView:(args,actor,signal)=>store.workbenchView(args,actor,signal),get dataRoot(){return store.root;},workData,transfer:libraries.proxy('transfer'),maintenance,desktopPet,libraries,usage,external});
   registerUsage(ctx,usage);
-  const opened=await maintenance.start();
+  const opening=maintenance.start();
+  ctx.effect(()=>async()=>{await opening;});
   await memory.start();
   await external.start().catch(error=>ctx.logger?.warn?.('cuigengji external reader: '+error.message));
   ctx.effect(() => () => memory.close());
   ctx.provide('cuigengji',{store,dispatch,memory,maintenance,libraries,external});
-  registerConversationActivity(ctx,libraries);
   registerSkills(ctx);
   registerPrompt(ctx, {
     store,
@@ -114,11 +116,12 @@ export async function apply(ctx: Context, config: RuntimeConfig = {}) {
   sessionPolicy.register(ctx, memory);
   // A real ConfigEditor waits for the host loader to settle. Waiting for that
   // edit inside apply would block the loader that is activating this plugin.
-  if (opened.status === 'ready' && configEditor && !recentLibraries.some(path => relative(path, opened.dataRoot) === '')) {
-    void editConfig(current => {
+  void opening.then(opened=>{
+    if(opened.status!=='ready'||!configEditor||recentLibraries.some(path=>relative(path,opened.dataRoot)===''))return;
+    return editConfig(current => {
       if (libraries.current.store.root !== opened.dataRoot) return current;
       const recent = [...new Set([opened.dataRoot, ...(current.recentLibraries || [])])].slice(0, 8);
       return {...current, recentLibraries: recent};
-    }).catch(error => ctx.logger?.warn?.('无法记录最近的作品库目录：' + (error instanceof Error ? error.message : String(error))));
-  }
+    });
+  }).catch(error => ctx.logger?.warn?.('无法记录最近的作品库目录：'+(error instanceof Error?error.message:String(error))));
 }

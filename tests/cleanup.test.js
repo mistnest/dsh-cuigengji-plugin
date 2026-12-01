@@ -205,7 +205,10 @@ test('an active native agent prevents permanent clearing of its recycled work in
   policy.register({on:(event,fn)=>listeners[event]=fn},{disconnect:async()=>{}});
   await listeners['agent/status']({agent:{id:'native-writer'},status:'running'});
   await policy.dispatch('chapter.list',{novelId:novel.id},{kind:'agent',sessionId:'native-writer'});
-  const current=await run('novel.get');await run('novel.archive',{expectedRevision:current.revision,confirm:true});
+  const current=await run('novel.get');
+  await assert.rejects(run('novel.archive',{expectedRevision:current.revision,confirm:true}),{code:'NOVEL_BUSY'});
+  // Simulate a recycled work left by an older writer which lacked the gate.
+  await store.withLock(async()=>{const state=await store.load();state.novels[novel.id].archived=true;await store.save(state);});
   const selection={scope:'novel-trash',ids:[novel.id]},p=await preview(selection);
   await assert.rejects(policy.dispatch('cleanup.apply',{...selection,token:p.token,confirm:true,requestId:randomUUID()},actor),{code:'NOVEL_BUSY'});
   await listeners['agent/status']({agent:{id:'native-writer'},status:'idle'});

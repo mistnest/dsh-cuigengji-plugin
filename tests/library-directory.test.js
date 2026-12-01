@@ -46,8 +46,9 @@ test('active operations and agents block changes; config failures retain the ori
   const {base,libraries}=await fixture(t),original=libraries.current.store.root,target=join(base,'target');
   let release;
   const operation=libraries.use(()=>new Promise(resolve=>{release=resolve;}));
-  await assert.rejects(libraries.change({mode:'create',path:target,confirm:true}),{code:'LIBRARY_BUSY'});
-  release();await operation;
+  const changing=libraries.change({mode:'create',path:join(base,'drained'),confirm:true});
+  await assert.rejects(libraries.use(async()=>{}),{code:'LIBRARY_CHANGING'});
+  release();await operation;await changing;
   libraries.configure({busy:()=>true,changed:async()=>{}});
   await assert.rejects(libraries.change({mode:'create',path:target,confirm:true}),{code:'LIBRARY_BUSY'});
   const failing=new LibraryService(original,{persist:async()=>{throw Error('无法保存配置');}});

@@ -1,3 +1,4 @@
+import {checkOccupancy} from '../transactions/run-occupancy.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { validateSharedPlans } from '../../workspace/novels/legacy/legacy.ts';
 import { normalizeActivity, mergeActivity } from '../../workspace/activity/records.ts';
@@ -26,21 +27,20 @@ const equal = isDeepStrictEqual;
 export class WorkData {
   readonly store: Pick<
     ProjectStore,
-    'root' | 'withLock' | 'load' | 'readStoredWorkspace' | 'readDirectoryOverview' | 'save'
+    'publishedNames' | 'publishedText' | 'root' | 'overlayChatInputs' | 'activityInbox' | 'withLock' | 'withPublishedView' | 'load' | 'readStoredWorkspace' | 'readDirectoryOverview' | 'save'
   > & { importNovel: typeof importNovel };
   constructor(store: WorkData['store']) {
     this.store = store;
   }
   async locked<T>(fn: (state: Workspace) => T | Promise<T>, readOnly = false) {
-    return this.store.withLock(async () =>
-      fn(await (readOnly ? this.store.readStoredWorkspace() : this.store.load())),
-    );
+    if (readOnly) return this.store.withPublishedView(async () => fn(await this.store.readStoredWorkspace()));
+    return this.store.withLock(async () => fn(await this.store.load()));
   }
   files(activity?: unknown) {
-    return readArchiveFiles(this.store.root, JSON.stringify(normalizeActivity(activity)));
+    return readArchiveFiles(this.store.root, JSON.stringify(normalizeActivity(activity)),this.store);
   }
   async status() {
-    const overview = await this.store.withLock(() => this.store.readDirectoryOverview());
+    const overview = await this.store.withPublishedView(() => this.store.readDirectoryOverview());
     const version = overview.storageVersion;
     return {
       dataRoot: this.store.root,
@@ -77,7 +77,10 @@ export class WorkData {
     };
   }
   async export() {
-    return this.locked(async (state) => this.archive(state, await this.files(state.activity)));
+    return this.locked(async state=>{
+      await this.store.overlayChatInputs(state,await this.store.activityInbox.list());
+      return {state,files:await this.files(state.activity)};
+    }, true).then(({state,files}) => this.archive(state,files));
   }
   validate(backup: unknown) {
     if (
@@ -153,6 +156,8 @@ export class WorkData {
     return { ...backup.payload, state, files: files as ArchiveFile[] };
   }
   async plan(state: Workspace, backup: unknown) {
+    // Preview, the pre-import backup, and the merged activity must share this cut.
+    await this.store.overlayChatInputs(state,await this.store.activityInbox.list());
     const payload = this.validate(backup),
       conflicts = [],
       added = [],
@@ -202,7 +207,7 @@ export class WorkData {
     };
   }
   async preview(backup: unknown) {
-    return this.locked(async (state) => (await this.plan(state, backup)).report);
+    return this.locked(async (state) => (await this.plan(state, backup)).report, true);
   }
 
   async backupBefore(state: Workspace, kind: 'import' | 'transfer') {
@@ -218,6 +223,7 @@ export class WorkData {
     kind: 'import' | 'transfer',
     finish: (backupDir: string) => T,
   ): Promise<T> {
+    await checkOccupancy(this.store.root,'workspace.import');
     const { payload, activity, report } = plan;
     if (!report.valid) fail('存在冲突，未导入：' + report.conflicts.join('；'));
     const attachments = await archiveFileChanges(this.store.root, payload.files);

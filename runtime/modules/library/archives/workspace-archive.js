@@ -1,3 +1,4 @@
+import { checkOccupancy } from "../transactions/run-occupancy.js";
 import { isDeepStrictEqual } from "node:util";
 import { validateSharedPlans } from "../../workspace/novels/legacy/legacy.js";
 import { normalizeActivity, mergeActivity } from "../../workspace/activity/records.js";
@@ -21,15 +22,14 @@ class WorkData {
     this.store = store;
   }
   async locked(fn, readOnly = false) {
-    return this.store.withLock(
-      async () => fn(await (readOnly ? this.store.readStoredWorkspace() : this.store.load()))
-    );
+    if (readOnly) return this.store.withPublishedView(async () => fn(await this.store.readStoredWorkspace()));
+    return this.store.withLock(async () => fn(await this.store.load()));
   }
   files(activity) {
-    return readArchiveFiles(this.store.root, JSON.stringify(normalizeActivity(activity)));
+    return readArchiveFiles(this.store.root, JSON.stringify(normalizeActivity(activity)), this.store);
   }
   async status() {
-    const overview = await this.store.withLock(() => this.store.readDirectoryOverview());
+    const overview = await this.store.withPublishedView(() => this.store.readDirectoryOverview());
     const version = overview.storageVersion;
     return {
       dataRoot: this.store.root,
@@ -55,7 +55,10 @@ class WorkData {
     };
   }
   async export() {
-    return this.locked(async (state) => this.archive(state, await this.files(state.activity)));
+    return this.locked(async (state) => {
+      await this.store.overlayChatInputs(state, await this.store.activityInbox.list());
+      return { state, files: await this.files(state.activity) };
+    }, true).then(({ state, files }) => this.archive(state, files));
   }
   validate(backup) {
     if (!object(backup) || backup.format !== "cuigengji-workspace" || backup.version !== 1 || !object(backup.payload))
@@ -104,6 +107,7 @@ class WorkData {
     return { ...backup.payload, state, files };
   }
   async plan(state, backup) {
+    await this.store.overlayChatInputs(state, await this.store.activityInbox.list());
     const payload = this.validate(backup), conflicts = [], added = [], skipped = [];
     for (const [id, n] of Object.entries(payload.state.novels)) {
       if (Object.hasOwn(state.novels, id)) {
@@ -140,7 +144,7 @@ class WorkData {
     };
   }
   async preview(backup) {
-    return this.locked(async (state) => (await this.plan(state, backup)).report);
+    return this.locked(async (state) => (await this.plan(state, backup)).report, true);
   }
   async backupBefore(state, kind) {
     const files = await this.files(state.activity);
@@ -149,6 +153,7 @@ class WorkData {
   }
   /** The plan and the commit share the caller's data lock. Include any caller receipt in the same save. */
   async restoreLocked(state, plan, kind, finish) {
+    await checkOccupancy(this.store.root, "workspace.import");
     const { payload, activity, report } = plan;
     if (!report.valid) fail("\u5B58\u5728\u51B2\u7A81\uFF0C\u672A\u5BFC\u5165\uFF1A" + report.conflicts.join("\uFF1B"));
     const attachments = await archiveFileChanges(this.store.root, payload.files);

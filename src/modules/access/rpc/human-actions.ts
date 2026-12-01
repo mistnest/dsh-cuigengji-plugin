@@ -11,11 +11,13 @@ import type {ExternalAccess} from '../../collaboration/grants/service.ts';
 export interface HumanServices {
   readonly dataRoot: string;
   dispatch(action: string, args: Row, actor: Row): Promise<unknown>;
+  exportResponse?(root:string,action:string,args:Row,actor:Row,rpcId:string,signal:AbortSignal):Promise<ArrayBuffer>;
+  workbenchView?(view:Row,actor:Row,signal:AbortSignal):Promise<unknown>;
   workData?: Pick<WorkData, 'status' | 'export' | 'preview' | 'import'>;
   transfer?: Pick<TransferService, 'catalog' | 'inspect' | 'preview' | 'import' | 'exportPreview' | 'export'>;
   maintenance?: Pick<UpgradeCoordinator, 'status' | 'ensureReady' | 'verify'>;
   desktopPet?: {sync(args: Row): Promise<unknown>};
-  libraries?: Pick<LibraryRoots<{store: ProjectStore; maintenance: UpgradeCoordinator; workData: WorkData}>, 'current' | 'use' | 'status' | 'inspect' | 'change'>;
+  libraries?: Pick<LibraryRoots<{store: ProjectStore; maintenance: UpgradeCoordinator; workData: WorkData}>, 'current' | 'libraryEpoch' | 'use' | 'status' | 'inspect' | 'change'>;
   usage?: Pick<UsageService, 'dispatch'>;
   external?: Pick<ExternalAccess, 'status' | 'create' | 'update' | 'revoke' | 'records'>;
 }
@@ -31,7 +33,7 @@ export const invalid = (message: string) => Object.assign(new Error(message), { 
 
 export function failure(error: unknown) {
   return {
-    ok: false,
+    ok: false as const,
     error: errorInfo(error),
   };
 }
@@ -39,17 +41,17 @@ export function failure(error: unknown) {
 export function createHumanDispatcher(ctx: Context, services: HumanServices) {
   const {dispatch,workData,transfer,maintenance,desktopPet,libraries,usage,external}=services;
   const ensureReady = () => maintenance?.ensureReady();
-  const dispatchRpc = async (payload: unknown, signal: AbortSignal, admitted=false): Promise<{ok: true; value: unknown} | ReturnType<typeof failure>> => {
-    if(libraries&&!admitted&&!String(record(payload) ? payload.action : '').startsWith('library.')&&!String(record(payload) ? payload.action : '').startsWith('usage.'))return libraries.use(()=>dispatchRpc(payload,signal,true)).catch(failure);
+  const dispatchRpc = async (payload: unknown, signal: AbortSignal, admitted=false, rpcId?:string): Promise<{ok: true; value: unknown} | ReturnType<typeof failure>> => {
+    if(libraries&&!admitted&&!String(record(payload) ? payload.action : '').startsWith('library.')&&!String(record(payload) ? payload.action : '').startsWith('usage.'))return libraries.use(()=>dispatchRpc(payload,signal,true,rpcId)).catch(failure);
     try {
       signal.throwIfAborted();
       if (!record(payload) || !HUMAN_ACTIONS.includes(payload.action)) throw invalid('无效的催更姬操作');
       const { action, args:input = {}, sessionId } = payload as {action: string; args?: unknown; sessionId?: string};
       const args=record(input)?{...input}:input;
       if (!record(args)) throw invalid('args 必须是对象');
-      if(action.startsWith('usage.')){if(!usage)throw invalid('记账服务尚未就绪');delete args.__libraryRoot;return {ok:true,value:await usage.dispatch(action,args)};}
-      if(args.__libraryRoot&&args.__libraryRoot!==services.dataRoot)throw Object.assign(new Error('作品库已切换，旧页面的编辑已保留，请刷新后继续'),{code:'LIBRARY_CHANGED'});
-      delete args.__libraryRoot;
+      if(action.startsWith('usage.')){if(!usage)throw invalid('记账服务尚未就绪');delete args.__libraryRoot;delete args.__libraryEpoch;return {ok:true,value:await usage.dispatch(action,args)};}
+      if((args.__libraryRoot&&args.__libraryRoot!==services.dataRoot)||(args.__libraryEpoch!==undefined&&args.__libraryEpoch!==libraries?.libraryEpoch))throw Object.assign(new Error('作品库已切换，旧页面的编辑已保留，请刷新后继续'),{code:'LIBRARY_CHANGED'});
+      delete args.__libraryRoot;delete args.__libraryEpoch;
       if(action.startsWith('external.')){
         if(!external)throw invalid('外部连接服务尚未就绪');
         if(action==='external.create')await ensureReady();
@@ -65,8 +67,12 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
       if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
         throw Object.assign(new Error('请选择一个 DSH 会话'), { code: 'SESSION_REQUIRED' });
       }
+      if(rpcId && services.exportResponse && ['workspace.export','novel.export','transfer.export'].includes(action)){
+        await ensureReady();
+        return {ok:true,value:await services.exportResponse(services.dataRoot,action,args,{kind:'human',sessionId},rpcId,signal)};
+      }
       if (action === 'settings.get') {
-        return { ok: true, value: { dataRoot:services.dataRoot, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
+        return { ok: true, value: { dataRoot:services.dataRoot,libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
       }
       if(action.startsWith('library.')){
         if(!libraries)throw invalid('作品库管理服务未初始化');
@@ -109,6 +115,10 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
         return {ok: true, value: action === 'workspace.preview' ? await workData.preview(args.backup) : await workData.import(args.backup)};
       }
       await ensureReady();
+      if(action==='workbench.view'){
+        if(!services.workbenchView)throw invalid('工作台读取服务尚未就绪');
+        return {ok:true,value:await services.workbenchView(args,{kind:'human',sessionId},signal)};
+      }
       if (action === 'pet.desktop') {
         return {ok: true, value: desktopPet ? await desktopPet.sync({...args, sessionId: sessionId || ''}) : {supported: false, available: false}};
       }

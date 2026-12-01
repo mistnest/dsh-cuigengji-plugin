@@ -27,12 +27,13 @@ import {guidanceStyle} from './shared/GuidanceToggle.tsx';
 import {useWorkspacePreference,useWorkspaceResource,type FeatureCall,type FeatureRun} from './shared/workspace-state.ts';
 import {useWorkbenchNavigation,type BookPage} from './shell/useWorkbenchNavigation.ts';
 import type {BookSummary} from '../../workspace/novels/types.ts';
-export type WorkbenchRPC=(action:string,args:Record<string,unknown>,sessionId?:string)=>Promise<any>;
+export type WorkbenchRPC=(action:string,args:Record<string,unknown>,sessionId?:string,signal?:AbortSignal)=>Promise<any>;
 export interface WorkbenchProps {sessionId:string;rpc:WorkbenchRPC;recordsNavigation?:RecordsNavigation}
 type Book=BookSummary;
 interface Binding {novelId:string}
 
 export function WorkbenchRoot(props:WorkbenchProps) {
+  const [epoch,setEpoch]=useState<string>();
   const [root,setRoot]=useState<string|null>(null);
   const [bootstrapError,setBootstrapError]=useState(''),[bootstrapAttempt,setBootstrapAttempt]=useState(0);
   useEffect(()=>{
@@ -43,17 +44,17 @@ export function WorkbenchRoot(props:WorkbenchProps) {
       if(!live||settled)return;
       if(typeof value?.pluginVersion==='string'&&value.pluginVersion!==manifest.version)throw new Error(`催更姬更新尚未生效（页面 ${manifest.version}，后台 ${value.pluginVersion}）。请完整退出 DSH（包括托盘）后重新打开。`);
       if(typeof value?.dataRoot!=='string'||!value.dataRoot.trim())throw new Error('未能取得作品库位置，请重试。');
-      ready=true;settled=true;clearTimeout(timer);setRoot(value.dataRoot);
+      ready=true;settled=true;clearTimeout(timer);setEpoch(value.libraryEpoch);setRoot(value.dataRoot);
     }).catch(error=>{
       if(!live||settled)return;
       settled=true;clearTimeout(timer);setBootstrapError(error instanceof Error?error.message:String(error));
     });
-    const unsubscribe=subscribeLibrarySwitches(value=>{if(live&&ready){settled=true;clearTimeout(timer);setBootstrapError('');setRoot(value);}});
+    const unsubscribe=subscribeLibrarySwitches((value,epoch)=>{if(live&&ready){settled=true;clearTimeout(timer);setBootstrapError('');setEpoch(epoch);setRoot(value);}});
     return()=>{live=false;clearTimeout(timer);unsubscribe();};
   },[props.rpc,props.sessionId,bootstrapAttempt]);
-  const rpc=useCallback<WorkbenchRPC>((action,args,sessionId)=>props.rpc(action,{...args,...(root?{__libraryRoot:root}:{})},sessionId),[props.rpc,root]);
+  const rpc=useCallback<WorkbenchRPC>((action,args,sessionId,signal)=>props.rpc(action,{...args,...(root?{__libraryRoot:root,__libraryEpoch:epoch}:{})},sessionId,signal),[props.rpc,root,epoch]);
   if(root===null)return <section className="cuigengji" aria-label="催更姬小说工作台"><style>{styles}</style>{bootstrapError?<div className="notice error" role="alert">{bootstrapError}<button onClick={()=>setBootstrapAttempt(value=>value+1)}>重试</button></div>:<p className="empty" role="status">正在读取作品库…</p>}</section>;
-  return <LibraryScope.Provider key={root} value={root}><SessionScope.Provider value={props.sessionId}><RefreshProvider><PreferencesProvider><DialogProvider><WorkbenchContent {...props} rpc={rpc} /></DialogProvider></PreferencesProvider></RefreshProvider></SessionScope.Provider></LibraryScope.Provider>;
+  return <LibraryScope.Provider key={epoch??root} value={root}><SessionScope.Provider value={props.sessionId}><RefreshProvider><PreferencesProvider><DialogProvider><WorkbenchContent {...props} rpc={rpc} /></DialogProvider></PreferencesProvider></RefreshProvider></SessionScope.Provider></LibraryScope.Provider>;
 }
 
 export function Workbench(props:WorkbenchProps) {
@@ -74,10 +75,9 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
   const recordsReturnSettings=useRef(false);
   const { ask, confirm, dismiss } = useDialog();
   const dismissDialog=useRef(dismiss);dismissDialog.current=dismiss;
-  const call:FeatureCall = useCallback((action:string, args:Record<string,unknown> = {}) => rpc(action, args, sessionId), [rpc, sessionId]);
-  const resource = useWorkspaceResource<[Book[],Binding|null]>(() => Promise.all([call('novel.list', {includeArchived:true}), call('binding.get')]), [call, tick]);
-  const [library = [], binding = null] = resource.value || [];
-  const guidance = useWorkspaceResource<{enabled:boolean}>(()=>call('guidance.get'),[call,tick]);
+  const call:FeatureCall = useCallback((action:string, args:Record<string,unknown> = {},signal?:AbortSignal) => rpc(action, args, sessionId,signal), [rpc, sessionId]);
+  const resource = useWorkspaceResource<[Book[],Binding|null,{enabled:boolean}]>(signal=>call('workbench.view',{view:'library'},signal),[call,tick],[call]);
+  const [library=[],binding=null,guidance]=resource.value||[];
   const books=library.filter(book=>!book.archived), recycledCount=library.length-books.length;
   useEffect(()=>subscribeLibraryChanges(()=>setTick(value=>value+1)),[]);
   const novelId = books.some(n=>n.id===viewedNovelId)?viewedNovelId||undefined:binding?.novelId;
@@ -123,7 +123,7 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
   };
   const create = async () => { const title = await ask('作品名称'); if (title?.trim()) run(async () => { const n = await call('novel.create', { title }); setViewedNovelId(n.id);navigation.openBookPage(); }); };
   const openNovel=(id:string)=>{setSettingsChild(null);setViewedNovelId(id);navigation.openBookPage();};
-  const toggleGuidance=()=>run(()=>call('guidance.set',{enabled:!guidance.value?.enabled}));
+  const toggleGuidance=()=>run(()=>call('guidance.set',{enabled:!guidance?.enabled}));
   const exportBook=(id:string)=>openTransfer({mode:'export',selection:{kind:'works',novelIds:[id]}});
   const recycleNovel=async (book:Book)=>{
     await run(async()=>{
@@ -145,7 +145,7 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
   return <section className="cuigengji" data-motion={preferences.motion} style={{'--prose-size':`${preferences.fontSize}px`,'--prose-leading':preferences.leading} as React.CSSProperties} aria-label="催更姬小说工作台">
     <style>{styles}{guidanceStyle}</style>
     <SurfaceActivity.Provider value={hostActive&&!recordsOpen}><div className="workbench-base" ref={base} aria-hidden={recordsOpen||undefined}>
-    <WorkbenchHeader home={showHome} novelId={novelId} novelTitle={novel?.title} tab={tab} showTabs={navigation.route.kind==='book'} books={books} boundNovelId={binding?.novelId} guidanceEnabled={guidance.value?.enabled} busy={busy} refreshing={resource.loading} onHome={()=>{setSettingsChild(null);navigation.goHome();}} onTab={page=>{setSettingsChild(null);navigation.openBookPage(page as BookPage);}} onSelectBook={id=>{setSettingsChild(null);setViewedNovelId(id);navigation.openBookPage(navigation.route.kind==='book'?navigation.route.page:'chapters');}} onBindCurrent={novelId?()=>void run(()=>call('binding.set',{novelId})):undefined} onRefresh={refresh} onSettings={()=>setUtility('settings')} onAbout={()=>setUtility('about')}/>
+    <WorkbenchHeader home={showHome} novelId={novelId} novelTitle={novel?.title} tab={tab} showTabs={navigation.route.kind==='book'} books={books} boundNovelId={binding?.novelId} guidanceEnabled={guidance?.enabled} busy={busy} refreshing={resource.loading} onHome={()=>{setSettingsChild(null);navigation.goHome();}} onTab={page=>{setSettingsChild(null);navigation.openBookPage(page as BookPage);}} onSelectBook={id=>{setSettingsChild(null);setViewedNovelId(id);navigation.openBookPage(navigation.route.kind==='book'?navigation.route.page:'chapters');}} onBindCurrent={novelId?()=>void run(()=>call('binding.set',{novelId})):undefined} onRefresh={refresh} onSettings={()=>setUtility('settings')} onAbout={()=>setUtility('about')}/>
     {error && <div className="notice error" role="alert">{error}<button onClick={()=>setError('')}>关闭提示</button></div>}
 
     <SurfaceActivity.Provider value={hostActive&&!recordsOpen&&!utility}><ResourceState resource={resource}>
@@ -161,9 +161,9 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
       </div>}
       </>}
     </ResourceState></SurfaceActivity.Provider>
-    {utility==='settings'&&<PreferencesDialog onVariables={novelId?()=>setUtility('variables'):undefined} close={()=>setUtility(null)} call={call} guidance={{enabled:guidance.value?.enabled,disabled:busy||guidance.loading,onToggle:toggleGuidance}} onData={()=>{setUtility(null);setSettingsChild('data');openTransfer({mode:'export',selection:{kind:'workspace'}});}} novelTitle={novel?.title} onPreset={novelId?()=>{setUtility(null);setSettingsChild('creativeMemory');openManagement('creativeMemory');}:undefined} onRecords={()=>openRecords(novelId||null,true)}/>}
+    {utility==='settings'&&<PreferencesDialog onVariables={novelId?()=>setUtility('variables'):undefined} close={()=>setUtility(null)} call={call} guidance={{enabled:guidance?.enabled,disabled:busy||resource.loading,onToggle:toggleGuidance}} onData={()=>{setUtility(null);setSettingsChild('data');openTransfer({mode:'export',selection:{kind:'workspace'}});}} novelTitle={novel?.title} onPreset={novelId?()=>{setUtility(null);setSettingsChild('creativeMemory');openManagement('creativeMemory');}:undefined} onRecords={()=>openRecords(novelId||null,true)}/>}
     {utility==='about'&&<AboutDialog close={()=>setUtility(null)}/>}
-    {utility==='variables'&&novelId&&<VariablesDialog rpc={call} novelId={novelId} title={novel?.title} onClose={()=>setUtility('settings')}/>}
+    {utility==='variables'&&novelId&&<VariablesDialog rpc={(action,args,_id,signal)=>call(action,args,signal)} novelId={novelId} title={novel?.title} onClose={()=>setUtility('settings')}/>}
     </div></SurfaceActivity.Provider>
     {recordsOpen&&<WritingRecords rpc={rpc} sessionId={sessionId} novels={library} initialNovelId={recordsScope} onClose={closeRecords}/>}
   </section>;

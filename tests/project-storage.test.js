@@ -100,16 +100,14 @@ test('setting history is opt-in, restorable and stored separately from the curre
   assert.equal((await run('graph.get',{nodeId:memory.id})).content,'她经营旧书铺，保存账册。');
   assert.deepEqual((await run('graph.history',{nodeId:memory.id})).map(item=>item.revision),[1,2,3]);
 
-  // A pre-history project is upgraded only when history is requested. The
-  // current setting remains in its entry file while the generated snapshot
-  // is written to the dedicated history file.
+  // A legacy baseline remains virtual until the next real edit.
   const indexPath=join(root,base,'settings','index.json'),index=JSON.parse(await readFile(indexPath,'utf8'));
   delete index[memory.id].versions; await writeFile(indexPath,JSON.stringify(index));
   await rm(historyPath,{force:true});
   const legacy=new Store(root),legacyHistory=await legacy.dispatch('graph.history',{novelId:novel.id,nodeId:memory.id}, {kind:'human',sessionId:'legacy-reader'});
   assert.deepEqual(legacyHistory.map(item=>item.revision),[3]);
-  assert.equal((await stat(historyPath)).isFile(),true);
-  assert.equal(JSON.parse(await readFile(indexPath,'utf8'))[memory.id].versions.length,1);
+  await assert.rejects(stat(historyPath),{code:'ENOENT'});
+  assert.equal(JSON.parse(await readFile(indexPath,'utf8'))[memory.id].versions,undefined);
 });
 
 test('page changes and chapter autosave leave unrelated durable files untouched',async t=>{
@@ -212,7 +210,10 @@ test('legacy planning checkpoint includes full prose and history before first gr
   delete state.novels[novel.id].planning;
   state.novels[novel.id].plan={id:'old-plan',revision:1,content:'旧版构思全文',approved:false};
   const legacy=join(root,'old-plan');await mkdir(legacy);await writeFile(join(legacy,'store.json'),JSON.stringify(state));
-  await new Store(legacy).dispatch('planning.list',{novelId:novel.id});
+  const old=new Store(legacy);
+  await old.dispatch('planning.list',{novelId:novel.id});
+  assert.equal((await readdir(legacy)).some(name=>name.startsWith('before-planning-')),false);
+  await old.dispatch('planning.apply',{novelId:novel.id,requestId:'first-edit',operations:[{op:'node.create',value:{title:'新安排'}}]});
   const name=(await readdir(legacy)).find(name=>name.startsWith('before-planning-'));
   const checkpoint=JSON.parse(await readFile(join(legacy,name),'utf8')).novel;
   assert.deepEqual(checkpoint,state.novels[novel.id]);

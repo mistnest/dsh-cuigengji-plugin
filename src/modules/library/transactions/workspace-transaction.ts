@@ -1,11 +1,11 @@
 import type {ProjectStore} from '../records/project-store.ts';
 import type {Workspace} from '../../workspace/operations/record-reader.ts';
 import {fail} from '../../../platform/errors.ts';
-import {digest} from './file-transaction.ts';
+import {digest,type FileChanges} from './file-transaction.ts';
 
 interface Transaction<T, Target> {
   load(): Promise<Workspace>;
-  guard?(state: Workspace): void;
+  guard?(state: Workspace): void | Promise<void>;
   requestId?: unknown;
   signature(): string;
   prepare(state: Workspace): Promise<Target>;
@@ -15,10 +15,10 @@ interface Transaction<T, Target> {
 /** Hold one lock across the fresh authorization check, receipt lookup and commit. */
 type TransactionStore = Pick<ProjectStore, 'withLock' | 'hasGeneratedSettingHistory' | 'clearGeneratedSettingHistory' | 'save'>;
 
-export async function runWorkspaceTransaction<T, Target>(store: TransactionStore, operation: Transaction<T, Target>): Promise<T> {
+export async function runWorkspaceTransaction<T, Target>(store: TransactionStore, operation: Transaction<T, Target>, finish?: (result:T,state:Workspace)=>Promise<FileChanges>, replay?: (result:T)=>Promise<void>): Promise<T> {
   return store.withLock(async () => {
     const state = await operation.load();
-    operation.guard?.(state);
+    await operation.guard?.(state);
     let key: string | undefined;
     let signature: string | undefined;
     if (operation.requestId !== undefined) {
@@ -29,6 +29,7 @@ export async function runWorkspaceTransaction<T, Target>(store: TransactionStore
         const previous = state.requests[key];
         if (previous.signature !== signature) fail('REQUEST_ID_REUSED', 'requestId 已用于其他请求');
         if (previous.cleaned) fail('REQUEST_EXPIRED', '此操作的结果已随历史清理，请重新读取当前内容；旧请求不会重复执行');
+        await replay?.(previous.result);
         return structuredClone(previous.result);
       }
     }
@@ -41,8 +42,9 @@ export async function runWorkspaceTransaction<T, Target>(store: TransactionStore
     if (key) {
       state.requests[key] = {signature, result: structuredClone(result), timestamp: new Date().toISOString(), ...(novelId ? {novelId} : {})};
     }
-    if (JSON.stringify(state) !== before || JSON.stringify(state.activity || {}) !== activityBefore || store.hasGeneratedSettingHistory(state)) {
-      await store.save(state);
+    const attachments=await finish?.(result,state);
+    if (attachments?.size || JSON.stringify(state) !== before || JSON.stringify(state.activity || {}) !== activityBefore || store.hasGeneratedSettingHistory(state)) {
+      await store.save(state,attachments);
       store.clearGeneratedSettingHistory(state);
     }
     return structuredClone(result);

@@ -86,14 +86,14 @@ export function ConnectionsManager({ call }: { call: FeatureCall }) {
       window.removeEventListener('focus', refresh);
     };
   }, [active]);
-  const state = useWorkspaceResource<Snapshot>(() => call('external.status'), [call, tick], [call]);
+  const state = useWorkspaceResource<Snapshot>(signal => call('external.status',{},signal), [call, tick], [call]);
   const root = state.value?.libraryRoot ?? '';
-  const catalogue = useWorkspaceResource<Book[]>(() => call('novel.list'), [call, root, tick], [call, root]);
+  const catalogue = useWorkspaceResource<Book[]>(signal => call('novel.list',{},signal), [call, root, tick], [call, root]);
   const books = catalogue.value ?? [],
     profiles = state.value?.profiles ?? [];
   const p = selected ? profiles.find((x) => x.id === selected) : profiles[0];
   const logs = useWorkspaceResource<Log[]>(
-    async () => (tab === 'records' && p ? (await call('external.records', { id: p.id, limit: 50 })).items : []),
+    async signal => (tab === 'records' && p ? (await call('external.records', { id: p.id, limit: 50 },signal)).items : []),
     [call, p?.id, tab, tick],
     [call, p?.id, tab],
   );

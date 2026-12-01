@@ -40,7 +40,7 @@ test('guidance is independent of focus, durable, per-session and removable from 
  const restored=new Store(restoredRoot);await new WorkData(restored).import(archive);
  assert.deepEqual(await restored.dispatch('guidance.get',{},human),{enabled:false});
  // Pre-switch installations keep their existing writing behavior.
- const release=await store.acquire();try{const state=await store.load();delete state.guidance;await store.save(state);}finally{await release();}
+ await store.withLock(async()=>{const state=await store.load();delete state.guidance;await store.save(state);});
  assert.deepEqual(await store.dispatch('guidance.get',{},human),{enabled:true});
 });
 

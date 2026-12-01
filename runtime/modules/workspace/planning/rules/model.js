@@ -15,7 +15,7 @@ function ensurePlanning(novel) {
   const board = { formatVersion: 2, nodes: {}, edges: {}, groups: {}, pages: {}, decorations: {}, sequence: 0, transactions: [] };
   if (novel.plan) {
     const id = `legacy-plan-${novel.plan.id}`;
-    board.nodes[id] = { id, revision: 1, title: "\u539F\u6709\u89C4\u5212", summary: "\u4ECE\u65E7\u89C4\u5212\u5B8C\u6574\u8FC1\u79FB", content: novel.plan.content, scope: "unspecified", status: "idea", parentId: null, threads: [], chapterRefs: [], memoryRefs: [], deleted: false, updatedAt: novel.plan.updatedAt || (/* @__PURE__ */ new Date()).toISOString(), actor: { kind: "migration" } };
+    board.nodes[id] = { id, revision: 1, title: "\u539F\u6709\u89C4\u5212", summary: "\u4ECE\u65E7\u89C4\u5212\u5B8C\u6574\u8FC1\u79FB", content: novel.plan.content, scope: "unspecified", status: "idea", parentId: null, threads: [], chapterRefs: [], memoryRefs: [], deleted: false, updatedAt: novel.plan.updatedAt || "1970-01-01T00:00:00.000Z", actor: { kind: "migration" } };
     board.legacy = copy(novel.plan);
   }
   novel.planning = board;

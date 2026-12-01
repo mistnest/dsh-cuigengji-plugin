@@ -76,5 +76,5 @@ export function SettingsDialog({close,novelTitle,onPreset,guidance,onData,onReco
         {!searching&&category==='editor'&&<div className="settings-category-foot"><button type="button" className="settings-category-reset" onClick={()=>update(defaults)}><Icon name="rotateCcw"/><span>恢复默认显示设置</span></button></div>}
       </div>
     </div>
-  </Modal>{usageOpen&&call&&<UsageSettings rpc={call} onClose={()=>setUsageOpen(false)}/>}</>;
+  </Modal>{usageOpen&&call&&<UsageSettings rpc={(action,args,_id,signal)=>call(action,args,signal)} onClose={()=>setUsageOpen(false)}/>}</>;
 }

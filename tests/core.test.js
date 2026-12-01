@@ -209,6 +209,9 @@ test('legacy pending snapshot is recovered before migration to project storage',
   state.novels[novel.id].title = '已提交待恢复';
   await writeFile(join(legacyRoot, 'store.pending.json'), JSON.stringify(state));
   assert.equal((await new Store(legacyRoot).dispatch('novel.list'))[0].title, '已提交待恢复');
+  assert.notEqual(JSON.parse(await readFile(join(legacyRoot, 'store.json'), 'utf8')).novels[novel.id].title, '已提交待恢复');
+  const writer=new Store(legacyRoot);
+  await writer.withLock(()=>writer.load());
   assert.equal(JSON.parse(await readFile(join(legacyRoot, 'store.json'), 'utf8')).novels[novel.id].title, '已提交待恢复');
 });
 

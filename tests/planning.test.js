@@ -48,6 +48,8 @@ test('planning subtree delete and undo are transactions, written nodes need chap
 test('legacy plan migrates once, keeps full text, writes backup and never appears in automatic reference',async t=>{
  const {store,novel,run,root}=await setup(t);const state=await store.load();state.novels[novel.id].plan={id:'old',revision:2,content:'旧规划全文',approved:true};await store.save(state);
  const first=await run('planning.list'),second=await run('planning.list');assert.deepEqual(first,second);assert.equal(first.total,1);assert.equal((await run('planning.get',{nodeId:first.items[0].id})).node.content,'旧规划全文');
+ assert.equal((await readdir(root)).some(name=>name.startsWith('before-planning-')),false);
+ await run('planning.apply',{requestId:'first-write',operations:[{op:'node.create',value:{title:'新安排'}}]});
  assert.ok((await readdir(root)).some(name=>name.startsWith('before-planning-')));
  assert.equal((await run('context.get')).items.some(i=>i.kind==='approved_plan'),false);
  await assert.rejects(run('plan.set',{content:'错误覆盖'}),{code:'MIGRATED_ACTION'});

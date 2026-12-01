@@ -1,14 +1,17 @@
-import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,writeFile,readFile,unlink} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {mkdir,writeFile,readFile,unlink,rename} from 'node:fs/promises';
 import {join} from 'node:path';
-import type {UsageMeta,UsageRow,CompanionEvent,PetEventKind} from '../types.ts';
+import type {UsageMeta,UsageRow,CompanionEvent} from '../types.ts';
+import {foldUsage, ledgerSource, notify} from '../ledger/fold.ts';
+import type {LoadUsageDay} from '../ledger/store.ts';
+import {ObserverInbox} from '../../../platform/files/observer-inbox.ts';
 import {UsageStore} from '../ledger/store.ts';
 import {usageDay,usageError,validateCompanionSettings} from '../pricing/settings.ts';
-import {usageEvent,cursorKey} from '../ledger/events.ts';
-import {money,validatePrice,builtinPrices,priceProvider} from '../pricing/pricing.ts';
+import {cursorKey} from '../ledger/events.ts';
+import {validatePrice,builtinPrices} from '../pricing/pricing.ts';
 import {observeBalance,reconcileBalance} from '../ledger/balance.ts';
 import {ProviderReader,sourceTemplates,validateSource} from '../providers/providers.ts';
-import {pricedRecord, pricingVersion, repairPrices} from '../ledger/record-pricing.ts';
+import {pricingVersion, repairPrices} from '../ledger/record-pricing.ts';
 import {summarize} from '../ledger/totals.ts';
 import {readUsageReport} from './usage-report.ts';
 import {compilePresentation} from './presentation.ts';
@@ -17,35 +20,52 @@ import {readUsageImport} from '../ledger/import.ts';
 import {companionAsset} from './assets.ts';
 import {builtinUsageAssets} from './builtins.ts';
 
-const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
 const clone=<T>(v:T):T=>structuredClone(v);
 const allAssets=(meta:UsageMeta)=>[...meta.assets,...builtinUsageAssets.map(a=>a.asset).filter(a=>!meta.assets.some(row=>row.id===a.id))];
-function notify(meta:UsageMeta,event:CompanionEvent):boolean{
-  if(meta.events.some(e=>e.id===event.id))return false;
-  meta.events.push(event);
-  meta.events=meta.events.filter(e=>e.pending&&!e.resolved||e.time>Date.now()-7*86400000).slice(-300);
-  return true;
+type ReceivedBatch={sessionId:string;source:string;inherited:number;events:any[]};
+function orderedStreams(batches:ReceivedBatch[]) {
+  const streams=new Map<string,ReceivedBatch>();
+  for(const batch of batches){
+    const key=cursorKey(batch.source,batch.sessionId);
+    let stream=streams.get(key);
+    if(!stream){stream={...batch,events:[]};streams.set(key,stream);}
+    stream.inherited=Math.max(stream.inherited,batch.inherited);
+    for(const event of batch.events)stream.events.push(event);
+  }
+  for(const stream of streams.values())stream.events.sort((a,b)=>(a.fromSeq??a.seq)-(b.fromSeq??b.seq)||a.seq-b.seq);
+  return streams;
+}
+function contiguous(stream:ReceivedBatch,committed:number) {
+  let next=Math.max(stream.inherited,committed+1);
+  const events=[];
+  for(const event of stream.events){
+    if(event.seq<next)continue;
+    if((event.fromSeq??event.seq)>next)break;
+    events.push(event);next=event.seq+1;
+  }
+  return events;
 }
 type QueueEntry={run:()=>Promise<void>;background:boolean};
 export class UsageService {
+  readonly inbox:ObserverInbox<ReceivedBatch>;
   readonly store:UsageStore;readonly reader:ProviderReader;
   private highPending:QueueEntry[]=[];private lowPending:QueueEntry[]=[];private activeQueue:Promise<void>|null=null;private drainWaiters:Array<()=>void>=[];
   private inflight=new Map<string,Promise<any>>();private retry=new Map<string,number>();private timer:ReturnType<typeof setTimeout>|undefined;private closed=false;private error='';private sequence=0;
   private listeners=new Set<()=>void>();
-  private pendingSessions=new Set<string>();private pendingHydrated=false;
+  private pendingSessions=new Set<string>();
   private pricingReady?:Promise<void>;
   private scheduledRefresh?:Promise<void>;
-  constructor(root:string,ctx:any={},options:{fetch?:typeof fetch}={}){this.store=new UsageStore(root);this.reader=new ProviderReader(ctx,options.fetch);}
+  constructor(root:string,ctx:any={},options:{fetch?:typeof fetch}={}){this.store=new UsageStore(root);this.inbox=new ObserverInbox(join(root,'observer-inbox'));this.reader=new ProviderReader(ctx,options.fetch);}
   private syncPendingSessions(meta:UsageMeta){
     this.pendingSessions.clear();
     for(const e of meta.events)if(e.pending&&!e.resolved&&e.sessionId)this.pendingSessions.add(e.sessionId);
-    this.pendingHydrated=true;
   }
-  hasPendingNotification(sessionId:string){return !this.pendingHydrated||this.pendingSessions.has(sessionId);}
-  private ensurePrices(){return this.pricingReady??=(async()=>{
-    const needed=await this.store.run(meta=>{this.syncPendingSessions(meta);return meta.pricingVersion!==pricingVersion(meta);});
-    if(needed)await this.enqueue(()=>this.store.run(async(meta,load)=>{this.syncPendingSessions(meta);if(meta.pricingVersion!==pricingVersion(meta))await repairPrices(meta,load);},true));
-  })().catch(error=>{this.pricingReady=undefined;throw error;});}
+  hasPendingNotification(sessionId:string){return this.pendingSessions.has(sessionId);}
+  private ensurePrices(){return this.pricingReady??=this.enqueue(()=>this.store.run(async(meta,load,controls)=>{
+    this.syncPendingSessions(meta);
+    if(meta.pricingVersion===pricingVersion(meta))controls.cancelWrite();
+    else await repairPrices(meta,load);
+  },true),{notify:false}).catch(error=>{this.pricingReady=undefined;throw error;});}
   private pumpQueue(){
     if(this.activeQueue)return;
     const loop=async()=>{
@@ -90,8 +110,9 @@ export class UsageService {
   get statusError(){return this.error||[...new Set(this.observerErrors.values())].join('；');}
   start(){
     if(this.timer||this.closed)return;
+    void this.prepareBuiltins().catch(error=>this.observerError('assets',error.message));
     const tick=()=>{
-      this.scheduledRefresh=this.refresh().then(()=>{},error=>{this.error=error.message;}).finally(()=>{
+      this.scheduledRefresh=Promise.all([this.ensurePrices(),this.refresh()]).then(()=>{},error=>{this.error=error.message;}).finally(()=>{
         if(!this.closed){this.timer=setTimeout(tick,60000);this.timer.unref?.();}
       });
     };
@@ -99,9 +120,10 @@ export class UsageService {
   }
   async close(){
     this.closed=true;clearTimeout(this.timer);
-    // The timer first reads source configuration under the store lock, before
-    // it creates any per-provider tasks. Drain that read during host teardown.
+    // A scheduled refresh can still be resolving source configuration before
+    // it registers provider tasks. Join that refresh before tearing down.
     await this.scheduledRefresh;
+    await this.builtinFiles;
     await Promise.allSettled([...this.inflight.values()]);
     await this.flush();
   }
@@ -109,65 +131,82 @@ export class UsageService {
     if(!events.length)return;
     await this.ensurePrices();
     return this.enqueue(notifyListeners=>this.store.run(async(meta,load,controls)=>{
+      const result=await foldUsage(meta,load,sessionId,events,source,inherited,live);
       this.syncPendingSessions(meta);
-      const key=cursorKey(source,sessionId),previousCursor=meta.cursors[key],previousTitle=meta.turns?.[key]?.title;
-      let cursor=previousCursor,notificationChanged=false;
-      const touchedDays=new Set<string>(),summarizedInline=new Set<string>();
-      for(const event of events){
-        if(event.seq<inherited)continue;
-        const fold=usageEvent(source,sessionId,event,cursor);
-        if(!fold){if(live&&this.foldNotification(meta,sessionId,event))notificationChanged=true;continue;}
-        cursor=fold.cursor;
-        if(fold.record&&meta.settings.enabled){
-          const day=cursor.day!,page=await load(day),old=page.records[fold.record.id];
-          // A later settlement with no sample must not erase a reported sample.
-          let record=fold.record;if(old){record.time=old.time;if(!record.tokens&&old.tokens)record={...record,tokens:old.tokens,partial:old.partial};}
-          record.source=old?.source||(source==='dsh'?meta.sources.find(s=>s.enabled&&s.template!=='codex'&&!!s.provider&&priceProvider(s.provider)===priceProvider(record.provider)&&(!s.models?.length||s.models.includes(record.model||'')))?.id||source:source);
-          record=pricedRecord(meta,record,old);const currency=record.reportCurrency!;
-          page.records[record.id]=record;if(!meta.days.includes(day))meta.days.push(day);
-          touchedDays.add(day);summarizedInline.delete(day);
-          const turns=meta.turns??={},turn=turns[key];
-          if(!turn||turn.turn!==record.turn)turns[key]={turn:record.turn,title:cursor.title,records:{}};
-          turns[key].records[record.id]=record;turns[key].title=cursor.title;
-          const budget=money(meta.settings.dailyBudget);if(live&&budget>0n&&day===usageDay()){
-            const cost=Object.values(page.records).reduce((n,r)=>n+(r.reportCurrency===currency&&r.reportCost?money(r.reportCost):0n),0n);
-            if(cost>=budget&&notify(meta,{id:'budget:'+day,kind:'budget',sessionId,time:event.time||Date.now(),text:'今日模型估算已达到预算 '+meta.settings.dailyBudget+' '+currency,pending:false}))notificationChanged=true;
-          }
-          const selected=meta.sources.find(s=>s.id===record.source),sourceBudget=money(selected?.dailyBudget||'0');
-          if(live&&selected&&sourceBudget>0n&&day===usageDay()){
-            meta.summaries[day]=summarize(page.records);summarizedInline.add(day);
-            const spent=money(meta.summaries[day]?.sources?.[selected.id]?.costs?.[selected.currency]||'0');
-            if(spent>=sourceBudget&&notify(meta,{id:'budget:'+selected.id+':'+day,kind:'budget',sessionId,time:event.time||Date.now(),text:selected.name+' 今日模型估算已达到预算 '+selected.dailyBudget+' '+selected.currency,pending:false}))notificationChanged=true;
-          }
-        }
-        // Historical replay restores counting only; it never replays notifications.
-        if(live&&this.foldNotification(meta,sessionId,event))notificationChanged=true;
-      }
-      for(const day of touchedDays)if(!summarizedInline.has(day))meta.summaries[day]=summarize((await load(day)).records);
-      const cursorChanged=cursor!==previousCursor&&JSON.stringify(cursor)!==JSON.stringify(previousCursor);
-      if(cursor){meta.cursors[key]=cursor;if(meta.turns?.[key])meta.turns[key].title=cursor.title;}
-      const titleChanged=meta.turns?.[key]?.title!==previousTitle;
-      this.syncPendingSessions(meta);
-      if(!touchedDays.size&&!cursorChanged&&!notificationChanged){
-        controls.cancelWrite();
-        notifyListeners(false);
-        this.error='';
-        return;
-      }
-      if(touchedDays.size)meta.days.sort();
-      notifyListeners(touchedDays.size>0||notificationChanged||titleChanged);
+      if(!result.changed)controls.cancelWrite();
+      notifyListeners(result.notify);
       this.error='';
     },true),{background:Boolean(options.background)&&!live});
   }
-  private foldNotification(meta:UsageMeta,sessionId:string,event:any):boolean{
-    const type=event.type,d=event.data||{},time=event.time||Date.now();
-    let changed=false;
-    if(type==='turn/start'||type==='user/message'||type==='approval/decided'||type==='user-questions/resolved'||type==='turn/end'&&['aborted','error','blocked'].includes(d.reason?.kind||d.reason))for(const e of meta.events)if(e.sessionId===sessionId&&e.pending&&(type!=='approval/decided'||e.kind==='approval'&&(!d.id||e.requestId===d.id))){e.resolved=true;e.pending=false;changed=true;}
-    const kind:PetEventKind|null=type==='turn/end'&&(!d.reason||d.reason==='completed'||d.reason?.kind==='completed')?'complete':type==='approval/asked'?'approval':type==='user-questions/asked'?'question':null;
-    if(kind&&notify(meta,{id:hash(sessionId+':'+event.seq+':'+kind),kind,sessionId,time,...(kind==='approval'&&typeof d.id==='string'?{requestId:d.id}:{}),text:kind==='complete'?'这一轮已完成。':kind==='approval'?'有一项操作等你确认。':'AI 有问题想请你决定。',pending:kind!=='complete'}))changed=true;
-    return changed;
+  // Read one ledger baseline for a bounded directory page. Legacy streams need
+  // their normal per-session claim before they can choose a starting cursor.
+  historyCursors(ids:string[],source:string){
+    return this.store.run(meta=>new Map(ids.map(id=>[id,
+      source.startsWith('dsh:')&&meta.cursors[cursorKey('dsh',id)]?null:meta.cursors[cursorKey(source,id)]?.seq??-1])));
   }
-  async configuration(){await this.ensurePrices();return this.store.run(meta=>({revision:meta.configRevision||0,settings:clone(meta.settings),sources:clone(meta.sources),prices:clone(meta.prices),builtinPrices:builtinPrices(),observedModels:[...new Map(Object.values(meta.summaries).flatMap(s=>Object.entries(s.models||{}))).values()].map((m:any)=>({provider:m.provider,model:m.model})),templates:sourceTemplates(),assets:clone(allAssets(meta)),error:this.statusError,root:this.store.root}));}
+  async ingestHistory(batch:ReceivedBatch[],stillCold:(id:string)=>boolean){
+    if(!batch.length)return new Set<string>();
+    await this.ensurePrices();
+    return this.enqueue(notifyListeners=>this.store.run(async(meta,load,controls)=>{
+      let changed=false,notify=false;
+      const consumed=new Set<string>(),days=new Set<string>();
+      for(const entry of batch){
+        if(!stillCold(entry.sessionId))continue;
+        const source=ledgerSource(meta,entry.source,entry.sessionId);
+        const events=contiguous(entry,meta.cursors[cursorKey(source,entry.sessionId)]?.seq??-1);
+        const result=await foldUsage(meta,load,entry.sessionId,events,entry.source,entry.inherited,false,days);
+        changed||=result.changed;notify||=result.notify;
+        const high=entry.events.at(-1)?.seq??-1;
+        if((meta.cursors[cursorKey(source,entry.sessionId)]?.seq??-1)>=high)consumed.add(entry.sessionId);
+      }
+      for(const day of days)meta.summaries[day]=summarize((await load(day)).records);
+      if(!changed)controls.cancelWrite();
+      notifyListeners(notify);
+      return consumed;
+    },true),{background:true});
+  }
+  private overlay?: () => ReceivedBatch[];
+  private drainObserver?: (id?:string) => Promise<void>;
+  sessionSource = 'dsh';
+  attachObserver(snapshot:NonNullable<UsageService['overlay']>, drain:(id?:string)=>Promise<void>, source:string) {
+    this.overlay=snapshot; this.drainObserver=drain; this.sessionSource=source;
+  }
+  async drain(id?:string) { await this.drainObserver?.(id); await this.flush(); }
+  observed() { for(const listener of this.listeners) { try { listener(); } catch {} } }
+  async initialize() { await this.ensurePrices(); await this.prepareBuiltins(); }
+  async recoverInbox() {
+    await this.inbox.recoverPrefixes();
+    const segments=await this.inbox.list();
+    const batches=await Promise.all(segments.map(name=>this.inbox.read(name)));
+    const streams=orderedStreams(batches.flatMap(segment=>segment?.frames??[]));
+    const committed=new Map<string,number>();
+    for(const [key,stream] of streams){
+      const cursor=await this.claimObserverCursor(stream.sessionId,stream.source);
+      const events=contiguous(stream,cursor);
+      if(events.length)await this.ingest(stream.sessionId,events,stream.source,stream.inherited,true);
+      committed.set(key,events.at(-1)?.seq??cursor);
+    }
+    for(const segment of batches)if(segment&&segment.frames.every(batch=>
+      batch.events.at(-1).seq<=(committed.get(cursorKey(batch.source,batch.sessionId))??-1)
+    ))await this.inbox.retire(segment.name);
+  }
+  private async view<T>(read:(meta:UsageMeta,load:LoadUsageDay)=>Promise<T>|T) {
+    // Pin H before reading C. Entries acknowledged during the read remain
+    // reachable by this view, and the captured cursor suppresses duplicates.
+    const tail=this.overlay?.()||[];
+    const segments=await this.inbox.list();
+    for(const name of segments){const batch=await this.inbox.read(name);if(batch)tail.push(...batch.frames);}
+    const streams=orderedStreams(tail);
+    return this.store.run(async(meta,load)=>{
+      for(const entry of streams.values()) {
+        const cursor=meta.cursors[cursorKey(ledgerSource(meta,entry.source,entry.sessionId),entry.sessionId)];
+        const events=contiguous(entry,cursor?.seq??-1);
+        if(events.length) await foldUsage(meta,load,entry.sessionId,events,entry.source,entry.inherited,true);
+      }
+      return read(meta,load);
+    });
+  }
+  async configuration(){return this.view(meta=>({revision:meta.configRevision||0,settings:clone(meta.settings),sources:clone(meta.sources),prices:clone(meta.prices),builtinPrices:builtinPrices(),observedModels:[...new Map(Object.values(meta.summaries).flatMap(s=>Object.entries(s.models||{}))).values()].map((m:any)=>({provider:m.provider,model:m.model})),templates:sourceTemplates(),assets:clone(allAssets(meta)),error:this.statusError,root:this.store.root}));}
   async configure(args:UsageRow){await this.ensurePrices();return this.enqueue(()=>this.store.run(async(meta,load)=>{
     if(args.expectedRevision!==(meta.configRevision||0))usageError('配置已在其他窗口更新，请重新读取后再保存','CONFLICT');
     if(args.settings){validateCompanionSettings(args.settings);meta.settings=clone(args.settings);}
@@ -176,8 +215,7 @@ export class UsageService {
     meta.configRevision=(meta.configRevision||0)+1;if(args.prices)await repairPrices(meta,load);this.retry.clear();return {revision:meta.configRevision};
   },true));}
   async report(args: UsageRow = {}) {
-    await this.ensurePrices();
-    return this.store.run(async (meta, load) => {
+    return this.view(async (meta, load) => {
       const report = await readUsageReport(meta, load, args);
       return {...report, error: this.statusError, revision: meta.revision};
     });
@@ -212,17 +250,30 @@ export class UsageService {
     if(this.selections.size>500)this.selections.clear();this.selections.set(id,{cycle,index});return index;
   }
   private builtinFiles?:Promise<void>;
-  private prepareBuiltins(){return this.builtinFiles??= (async()=>{await mkdir(join(this.store.root,'assets'),{recursive:true,mode:0o700});for(const a of builtinUsageAssets)try{await writeFile(join(this.store.root,'assets',a.asset.file),a.data,{flag:'wx',mode:0o600});}catch(e:any){if(e.code!=='EEXIST')throw e;}})().catch(e=>{this.builtinFiles=undefined;throw e;});}
+  private prepareBuiltins(){
+    return this.builtinFiles??=this.enqueue(async()=>{
+      const directory=join(this.store.root,'assets');
+      await mkdir(directory,{recursive:true,mode:0o700});
+      for(const {asset,data} of builtinUsageAssets){
+        const path=join(directory,asset.file);
+        const previous=await readFile(path).catch(error=>{if(error.code!=='ENOENT')throw error;});
+        if(previous?.equals(data))continue;
+        const stage=join(directory,'.builtin-'+randomUUID());
+        try{
+          await writeFile(stage,data,{flag:'wx',mode:0o600,flush:true});
+          await rename(stage,path);
+        }finally{await unlink(stage).catch(error=>{if(error.code!=='ENOENT')throw error;});}
+      }
+    },{background:true,notify:false}).catch(error=>{this.builtinFiles=undefined;throw error;});
+  }
   async presentation(args:UsageRow={}){
-    await this.prepareBuiltins();
-    await this.ensurePrices();
-    return this.store.run(async(meta,load)=>{
-      this.syncPendingSessions(meta);
+    const snapshot=await this.view(async(meta,load)=>{
       const reportResult=await readUsageReport(meta,load,{});
       const report={...reportResult,error:this.statusError,revision:meta.revision};
-      const turn=meta.turns?.[cursorKey('dsh',args.sessionId||'')];
-      return compilePresentation({...meta,assets:allAssets(meta)},{...report,turn:turn?{...summarize(turn.records),title:turn.title}:{}},{...args,select:(id:string,cycle:string,count:number,weights?:number[])=>this.choose((args.sessionId||'')+':'+id,cycle,count,weights)},++this.sequence,this.store.root);
+      const turn=meta.turns?.[cursorKey(ledgerSource(meta,this.sessionSource,args.sessionId||''),args.sessionId||'')];
+      return {meta:{...meta,assets:allAssets(meta)},report:{...report,turn:turn?{...summarize(turn.records),title:turn.title}:{}}};
     });
+    return compilePresentation(snapshot.meta,snapshot.report,{...args,select:(id:string,cycle:string,count:number,weights?:number[])=>this.choose((args.sessionId||'')+':'+id,cycle,count,weights)},++this.sequence,this.store.root);
   }
   async asset(args:UsageRow){
     if(args.action==='read')return this.store.run(async m=>{const a=allAssets(m).find(a=>a.id===args.id);if(!a)return usageError('素材不存在','NOT_FOUND');const builtin=builtinUsageAssets.find(row=>row.asset.id===a.id);return {...a,data:(builtin?.data||await readFile(join(this.store.root,'assets',a.file))).toString('base64')};});
@@ -236,17 +287,25 @@ export class UsageService {
     },true));
   }
   async dispatch(action:string,args:UsageRow={}){
-    await this.ensurePrices();
     if(action==='usage.config')return this.configuration();if(action==='usage.configure')return this.configure(args);if(action==='usage.report')return this.report(args);if(action==='usage.refresh')return this.refresh(true,args.id);if(action==='usage.presentation')return this.presentation(args);if(action==='usage.asset')return this.asset(args);
     if(action==='usage.probe'){const source=await this.store.run(m=>m.sources.find(s=>s.id===args.id));if(!source)usageError('来源不存在');return this.reader.read(source!,true);}
     if(action==='usage.reconcile')return this.enqueue(()=>this.store.run(m=>{const ledger=m.balanceBooks[args.id];if(!ledger)usageError('此来源没有余额记录');return reconcileBalance(ledger,args);},true));
-    if(action==='usage.ack'||action==='usage.delivered')return this.enqueue(()=>this.store.run(m=>{const e=m.events.find(e=>e.id===args.id);if(e){if(action==='usage.ack'){e.resolved=true;e.pending=false;}else e.deliveredAt??=Date.now();}this.syncPendingSessions(m);return {ok:true};},true));
-    if(action==='usage.export')return this.store.run(async(m,load)=>({kind:'cuigengji-usage',version:1,meta:m,pages:await Promise.all(m.days.map(async day=>({day,...await load(day)}))),assets:await Promise.all(allAssets(m).map(async a=>({...a,data:(builtinUsageAssets.find(row=>row.asset.id===a.id)?.data||await readFile(join(this.store.root,'assets',a.file))).toString('base64')})))}));
+    if(action==='usage.ack'||action==='usage.delivered'){
+      // The pet can see a live alert before the writer has installed it. Acknowledge
+      // the originating stream after its commit so the next projection cannot resurrect it.
+      const pending=await this.view(m=>m.events.find(e=>e.id===args.id));
+      if(pending?.sessionId&&this.drainObserver)await this.drainObserver(pending.sessionId);
+      return this.enqueue(()=>this.store.run(m=>{const e=m.events.find(e=>e.id===args.id);if(e){if(action==='usage.ack'){e.resolved=true;e.pending=false;}else e.deliveredAt??=Date.now();}this.syncPendingSessions(m);return {ok:true};},true));
+    }
+    if(action==='usage.export')return this.view(async(m,load)=>({kind:'cuigengji-usage',version:1,meta:m,pages:await Promise.all(m.days.map(async day=>({day,...await load(day)}))),assets:await Promise.all(allAssets(m).map(async a=>({...a,data:(builtinUsageAssets.find(row=>row.asset.id===a.id)?.data||await readFile(join(this.store.root,'assets',a.file))).toString('base64')})))}));
     if(action==='usage.importPreview'||action==='usage.import'){
       const input=readUsageImport(args.input);
+      if(action==='usage.importPreview')return this.view(async(_meta,load)=>{
+        let duplicates=0;for(const r of input.records)if((await load(usageDay(r.time))).records[r.id])duplicates++;
+        return {...input,records:undefined,native:undefined,count:input.records.length-duplicates,duplicates};
+      });
       return this.enqueue(()=>this.store.run(async(meta,load)=>{
         let duplicates=0;for(const r of input.records)if((await load(usageDay(r.time))).records[r.id])duplicates++;
-        if(action==='usage.importPreview')return {...input,records:undefined,native:undefined,count:input.records.length-duplicates,duplicates};
         if(args.expectedDigest!==input.digest)usageError('导入内容已变化，请重新预览','CONFLICT');
         for(const r of input.records){const day=usageDay(r.time),page=await load(day);if(!page.records[r.id])page.records[r.id]=r;if(!meta.days.includes(day))meta.days.push(day);}
         for(const day of new Set(input.records.map(r=>usageDay(r.time))))meta.summaries[day]=summarize((await load(day)).records);
@@ -269,7 +328,18 @@ export class UsageService {
     }
     usageError('无效的记账操作');
   }
-  async cursor(sessionId:string,source='dsh'){return this.store.run(m=>{this.syncPendingSessions(m);return m.cursors[cursorKey(source,sessionId)]?.seq??-1;});}
+  async claimObserverCursor(sessionId:string,source:string) {
+    const legacy=cursorKey('dsh',sessionId);
+    const inspect=(m:UsageMeta)=>source.startsWith('dsh:')&&m.cursors[legacy]&&!m.legacySessionOrigins?.[legacy];
+    if(await this.store.run(inspect))await this.enqueue(()=>this.store.run((m,_load,controls)=>{
+      if(inspect(m))ledgerSource(m,source,sessionId);else controls.cancelWrite();
+    },true),{notify:false});
+    return this.store.run(m=>{
+      this.syncPendingSessions(m);
+      return m.cursors[cursorKey(ledgerSource(m,source,sessionId),sessionId)]?.seq??-1;
+    });
+  }
+  async cursor(sessionId:string,source='dsh'){return this.store.run(m=>m.cursors[cursorKey(ledgerSource(m,source,sessionId),sessionId)]?.seq??-1);}
   async notification(event:CompanionEvent){return this.enqueue(()=>this.store.run(m=>{notify(m,event);this.syncPendingSessions(m);},true));}
   async resolveNotification(id:string){return this.enqueue(()=>this.store.run(m=>{const e=m.events.find(e=>e.id===id);if(e){e.pending=false;e.resolved=true;}this.syncPendingSessions(m);},true));}
 }

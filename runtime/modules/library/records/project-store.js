@@ -1,4 +1,9 @@
-import { mkdir, readFile, readdir, writeFile, appendFile } from "node:fs/promises";
+import { physicalRoot } from "../../../platform/files/root-identity.js";
+import { assertWritableHead, projectWriter } from "../../../platform/files/storage-head.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { ObserverInbox } from "../../../platform/files/observer-inbox.js";
+import { applyChatInput, activityRange, localDay, LIBRARY_DISCUSSION } from "../../workspace/activity/activity.js";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -28,15 +33,107 @@ import { migrateIndexedLayout, readableLayout } from "../upgrade/layout-migratio
 import { galleryIndex } from "../../workspace/cards/image-types.js";
 import { sectionPaths, sectionFiles, creativeMemoryFile } from "./section-files.js";
 import { directoryCounts, workspaceSummary } from "./workspace-summary.js";
+function segmentNumber(name) {
+  return Number(name.slice(37, 49));
+}
+function alreadyArchived(cursors, name) {
+  const seq = segmentNumber(name);
+  return cursors?.[name.slice(0, 36)]?.some(([first, last]) => first <= seq && seq <= last) ?? false;
+}
+function acknowledgeSegment(cursors, name) {
+  const producer = name.slice(0, 36), seq = segmentNumber(name);
+  const ranges = cursors[producer] ??= [];
+  const index = ranges.findIndex(([, end]) => end >= seq - 1);
+  if (index < 0) {
+    ranges.push([seq, seq]);
+    return;
+  }
+  const range = ranges[index];
+  if (range[0] > seq + 1) {
+    ranges.splice(index, 0, [seq, seq]);
+    return;
+  }
+  range[0] = Math.min(range[0], seq);
+  range[1] = Math.max(range[1], seq);
+  const next = ranges[index + 1];
+  if (next && range[1] + 1 >= next[0]) {
+    range[1] = Math.max(range[1], next[1]);
+    ranges.splice(index + 1, 1);
+  }
+}
 class ProjectStore extends AtomicStore {
   transaction;
+  activityInbox;
   views = /* @__PURE__ */ new WeakMap();
   cleaned = false;
   makeEmpty;
   constructor(root, empty, validate, options = {}) {
     super(root, empty, validate, options);
     this.makeEmpty = empty;
-    this.transaction = new FileTransaction(this.root);
+    this.activityInbox = new ObserverInbox(join(this.root, "runtime", "activity-inbox"), false);
+    this.transaction = new FileTransaction(this.root, () => this.allowCreate);
+  }
+  mounted;
+  async locationKey() {
+    return (await physicalRoot(this.root, this.allowCreate)).key;
+  }
+  async checkLocation() {
+    if (!this.mounted) return;
+    const [identity, head] = await Promise.all([physicalRoot(this.root, false), assertWritableHead(this.root)]);
+    if (identity.key !== this.mounted.domain || head?.storeUUID !== this.mounted.uuid)
+      throw Object.assign(Error("\u6B64\u4F4D\u7F6E\u4E0D\u662F\u5148\u524D\u6253\u5F00\u7684\u4F5C\u54C1\u5E93\uFF0C\u8BF7\u91CD\u65B0\u63A5\u5165\u539F\u5E93\u6216\u663E\u5F0F\u5207\u6362"), { code: "LIBRARY_CHANGED" });
+  }
+  // Readiness owns the root lock when adopting a pre-head library.
+  async rememberLocation() {
+    const domain = await this.locationKey();
+    let head = await assertWritableHead(this.root);
+    if (!head || head.domain !== domain || head.minWriter < projectWriter) {
+      const path = "runtime/bindings.json";
+      await this.transaction.commit(/* @__PURE__ */ new Map([[path, await this.readText(path)]]));
+      head = await assertWritableHead(this.root);
+    }
+    if (!head) throw Error("\u7F3A\u5C11\u4F5C\u54C1\u5E93\u4EE3\u6B21");
+    this.mounted = { domain, uuid: head.storeUUID };
+    this.allowCreate = false;
+    return head.storeUUID;
+  }
+  async adoptLocation(domain, uuid) {
+    this.mounted ??= { domain, uuid };
+    this.allowCreate = false;
+    await this.checkLocation();
+  }
+  async acquire(signal, timeoutMs = this.lockTimeoutMs) {
+    const lock = await super.acquire(signal, timeoutMs);
+    try {
+      await this.checkLocation();
+      return lock;
+    } catch (error) {
+      await lock();
+      throw error;
+    }
+  }
+  queryScope = new AsyncLocalStorage();
+  withPublishedView(read, projection = false) {
+    if (this.queryScope.getStore()) return read();
+    return this.transaction.readSnapshot((get, journal) => this.queryScope.run({
+      get,
+      installing: Boolean(journal),
+      entries: journal && new Map(journal.entries.map((e) => [e.path, e.stage !== null]))
+    }, read), (path) => this.readText(path), true, projection);
+  }
+  async publishedNames(dir, names) {
+    const prefix = dir ? dir + "/" : "", merged = new Set(names);
+    for (const [path, exists2] of this.queryScope.getStore()?.entries ?? []) {
+      if (!path.startsWith(prefix)) continue;
+      const name = path.slice(prefix.length);
+      if (name.includes("/")) continue;
+      if (exists2) merged.add(name);
+      else merged.delete(name);
+    }
+    return [...merged];
+  }
+  publishedText(path) {
+    return this.queryScope.getStore()?.get(path) ?? this.readText(path);
   }
   validateMigration(_state) {
   }
@@ -47,8 +144,8 @@ class ProjectStore extends AtomicStore {
   }
   async json(path, view, optional = false) {
     try {
-      const text = await this.readText(path);
-      view?.baseline.set(path, text);
+      const text = await this.publishedText(path);
+      if (!this.queryScope.getStore()) view?.baseline.set(path, text);
       return parseJsonFile(text, path);
     } catch (error) {
       if (errorCode(error) === "ENOENT") {
@@ -104,30 +201,32 @@ class ProjectStore extends AtomicStore {
     if (!confirm) throw Object.assign(new Error("\u8BF7\u786E\u8BA4\u6062\u590D\u4F5C\u54C1\u7D22\u5F15"), { code: "INVALID_INPUT" });
     const release = await this.acquire();
     try {
-      await this.transaction.recover();
-      const existing = await this.json("library.json", void 0, true);
-      if (existing) this.checkLibrary(existing);
-      try {
-        await this.checkIndexSource(existing);
-        throw Object.assign(new Error("\u5F53\u524D\u4F5C\u54C1\u7D22\u5F15\u65E0\u9700\u6062\u590D\uFF0C\u8BF7\u5237\u65B0\u4F5C\u54C1\u5E93\u72B6\u6001"), { code: "INVALID_INPUT" });
-      } catch (error) {
-        if (errorCode(error) !== "UPGRADE_SOURCE_MISSING") throw error;
-      }
-      const raw = await this.readText("runtime/library-index-copy.json");
-      const candidate = parseJsonFile(raw, "runtime/library-index-copy.json");
-      this.checkLibrary(candidate);
-      if (candidate.storageVersion !== 5) return corrupt("\u7D22\u5F15\u526F\u672C\u683C\u5F0F\u4E0D\u9002\u7528");
-      await this.checkIndexSource(candidate);
-      if (existing && Object.keys(existing.novels).some((id) => !Object.hasOwn(candidate.novels, id))) return corrupt("\u7D22\u5F15\u526F\u672C\u7F3A\u5C11\u5F53\u524D\u4F5C\u54C1");
-      const state = await this.loadWorkspace(candidate);
-      for (const [id, book] of Object.entries(state.novels)) {
-        const row = candidate.novels[id];
-        if (row.revision !== book.revision || row.title !== book.title) return corrupt("\u7D22\u5F15\u526F\u672C\u4E0E\u4F5C\u54C1\u6587\u4EF6\u7684\u7248\u672C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u9009\u62E9\u5B8C\u6574\u5907\u4EFD");
-      }
-      const changes = /* @__PURE__ */ new Map([["library.json", raw]]);
-      if (existing) changes.set(`backups/before-index-restore-${randomUUID()}/library.json`, await this.readText("library.json"));
-      await this.transaction.commit(changes);
-      return { novels: Object.keys(state.novels).length };
+      return await release.run(async () => {
+        await this.transaction.recover();
+        const existing = await this.json("library.json", void 0, true);
+        if (existing) this.checkLibrary(existing);
+        try {
+          await this.checkIndexSource(existing);
+          throw Object.assign(new Error("\u5F53\u524D\u4F5C\u54C1\u7D22\u5F15\u65E0\u9700\u6062\u590D\uFF0C\u8BF7\u5237\u65B0\u4F5C\u54C1\u5E93\u72B6\u6001"), { code: "INVALID_INPUT" });
+        } catch (error) {
+          if (errorCode(error) !== "UPGRADE_SOURCE_MISSING") throw error;
+        }
+        const raw = await this.readText("runtime/library-index-copy.json");
+        const candidate = parseJsonFile(raw, "runtime/library-index-copy.json");
+        this.checkLibrary(candidate);
+        if (candidate.storageVersion !== 5) return corrupt("\u7D22\u5F15\u526F\u672C\u683C\u5F0F\u4E0D\u9002\u7528");
+        await this.checkIndexSource(candidate);
+        if (existing && Object.keys(existing.novels).some((id) => !Object.hasOwn(candidate.novels, id))) return corrupt("\u7D22\u5F15\u526F\u672C\u7F3A\u5C11\u5F53\u524D\u4F5C\u54C1");
+        const state = await this.loadWorkspace(candidate);
+        for (const [id, book] of Object.entries(state.novels)) {
+          const row = candidate.novels[id];
+          if (row.revision !== book.revision || row.title !== book.title) return corrupt("\u7D22\u5F15\u526F\u672C\u4E0E\u4F5C\u54C1\u6587\u4EF6\u7684\u7248\u672C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u9009\u62E9\u5B8C\u6574\u5907\u4EFD");
+        }
+        const changes = /* @__PURE__ */ new Map([["library.json", raw]]);
+        if (existing) changes.set(`backups/before-index-restore-${randomUUID()}/library.json`, await this.readText("library.json"));
+        await this.transaction.commit(changes);
+        return { novels: Object.keys(state.novels).length };
+      });
     } finally {
       await release();
     }
@@ -144,6 +243,7 @@ class ProjectStore extends AtomicStore {
     if (!library && !this.allowCreate && !await this.hasStoredSource()) {
       throw Object.assign(new Error("\u539F\u4F5C\u54C1\u5E93\u76EE\u5F55\u4E2D\u627E\u4E0D\u5230\u6570\u636E\uFF0C\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u91CD\u65B0\u5B9A\u4F4D\u4F5C\u54C1\u5E93"), { code: "DATA_ROOT_MISSING" });
     }
+    if (this.queryScope.getStore()?.installing && library) return;
     const projects = await this.occupiedDirectories();
     const names = !library ? [] : "directories" in library ? Object.values(library.directories) : Object.keys(library.novels).map(fileId);
     const indexedDirectories = new Set(names.map((name) => process.platform === "win32" ? name.toLowerCase() : name));
@@ -245,10 +345,11 @@ class ProjectStore extends AtomicStore {
   async begin(full = false, existing, unindexed = false) {
     const library = existing ?? await this.prepare();
     const view = { library, baseline: /* @__PURE__ */ new Map(), books: /* @__PURE__ */ new Map(), full, requests: /* @__PURE__ */ new Set(), activityYears: /* @__PURE__ */ new Set(), activityIndex: [], legacyActivity: false };
-    view.baseline.set("library.json", JSON.stringify(library));
+    if (!this.queryScope.getStore()) view.baseline.set("library.json", JSON.stringify(library));
     const activityIndex = await this.json("activity/index.json", view, true);
     if (activityIndex && (activityIndex.format !== "cuigengji-activity-index" || activityIndex.version !== 1 || !Array.isArray(activityIndex.years) || activityIndex.years.some((year) => typeof year !== "string" || !/^[0-9]{4}$/.test(year)))) corrupt("\u5199\u4F5C\u8BB0\u5F55\u7D22\u5F15\u65E0\u6548");
     view.activityIndex = activityIndex?.years || [];
+    view.inboxCursors = activityIndex?.inboxCursors;
     const storedActivity = activityIndex ? void 0 : await this.json("activity.json", view, true);
     view.legacyActivity = !activityIndex;
     const activity = normalizeActivity(storedActivity ?? library.metadata.activity);
@@ -290,7 +391,7 @@ class ProjectStore extends AtomicStore {
       project,
       loaded: /* @__PURE__ */ new Set(),
       chapters: new ChapterRecords(files),
-      settings: new SettingRecords(files),
+      settings: new SettingRecords(files, Boolean(this.queryScope.getStore())),
       planning: new PlanningRecords(files, project.sections.includes("planning"))
     };
     state.novels[id] = novel;
@@ -298,23 +399,18 @@ class ProjectStore extends AtomicStore {
     return loaded;
   }
   async preserveLegacyPlan(novelId, novel) {
-    const file = join(this.root, "before-planning-" + digest(novelId) + ".json");
-    try {
-      await writeFile(file, JSON.stringify({ format: "cuigengji", schemaVersion: 1, novel }), { flag: "wx", mode: 384 });
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
+    const path = "before-planning-" + digest(novelId) + ".json";
+    if (!await exists(join(this.root, path))) {
+      await this.transaction.commit(/* @__PURE__ */ new Map([[path, JSON.stringify({ format: "cuigengji", schemaVersion: 1, novel })]]));
     }
   }
-  async appendSessionAudit(sessionId, value) {
-    const release = await this.acquire();
-    try {
-      await this.transaction.recover();
-      const dir = join(this.root, "audit");
-      await mkdir(dir, { recursive: true, mode: 448 });
-      await appendFile(join(dir, digest(sessionId || "human") + ".jsonl"), JSON.stringify({ time: (/* @__PURE__ */ new Date()).toISOString(), ...value }) + "\n", { mode: 384 });
-    } finally {
-      await release();
-    }
+  async sessionAudit(sessionId, value) {
+    const path = "audit/" + digest(sessionId || "human") + ".jsonl";
+    const previous = await this.readText(path).catch((error) => {
+      if (errorCode(error) !== "ENOENT") throw error;
+      return "";
+    });
+    return /* @__PURE__ */ new Map([[path, previous + JSON.stringify({ time: (/* @__PURE__ */ new Date()).toISOString(), ...value }) + "\n"]]);
   }
   hasGeneratedSettingHistory(state) {
     const view = this.views.get(state);
@@ -328,8 +424,8 @@ class ProjectStore extends AtomicStore {
     if (book.loaded.has("creativeMemory")) return;
     const path = bookPath(book.id, view.library.directories) + "/" + creativeMemoryFile;
     try {
-      const content = await this.readText(path);
-      view.baseline.set(path, content);
+      const content = await this.publishedText(path);
+      if (!this.queryScope.getStore()) view.baseline.set(path, content);
       novel.creativeMemory = content.replace(/^\uFEFF/, "");
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
@@ -371,6 +467,7 @@ class ProjectStore extends AtomicStore {
   // carry them along. Portable exports only include the saved preset.
   async loadPresetForRead(state, novelId, sessionId) {
     const view = this.views.get(state);
+    if (!view) return { preset: state.novels[novelId]?.preset };
     const base = bookPath(novelId, view.library.directories);
     const capturePath = sessionId ? `${base}/runtime/presets/${digest(sessionId)}.json` : void 0;
     const snapshot = capturePath ? await this.json(capturePath, void 0, true) : void 0;
@@ -412,7 +509,7 @@ class ProjectStore extends AtomicStore {
       if (errorCode(error) === "ENOENT") return [];
       throw error;
     });
-    return files.filter((file) => /^[a-f0-9]{64}\.json$/.test(file));
+    return (await this.publishedNames("runtime/requests", files)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file));
   }
   async loadRequests(state, view) {
     for (const file of await this.requestFiles()) {
@@ -456,7 +553,7 @@ class ProjectStore extends AtomicStore {
     }
     for (const [year, data] of groups) files.set("activity/" + year + ".json", JSON.stringify(data));
     const years = [.../* @__PURE__ */ new Set([...view.activityIndex, ...groups.keys()])].sort();
-    files.set("activity/index.json", JSON.stringify({ format: "cuigengji-activity-index", version: 1, years }));
+    files.set("activity/index.json", JSON.stringify({ format: "cuigengji-activity-index", version: 1, years, ...view.inboxCursors ? { inboxCursors: view.inboxCursors } : {} }));
     const legacy = view.baseline.get("activity.json");
     if (view.legacyActivity && legacy !== void 0) {
       files.set("backups/before-writing-records-" + digest(legacy).slice(0, 16) + "/activity.json", legacy);
@@ -481,78 +578,158 @@ class ProjectStore extends AtomicStore {
     view.activityIndex = parseJsonFile(view.baseline.get("activity/index.json"), "activity/index.json").years;
     return { files: changes.size };
   }
-  async publishedIndex() {
-    if (await exists(join(this.root, "transaction.pending.json"))) throw Object.assign(new Error("\u4F5C\u54C1\u5E93\u6709\u672A\u5B8C\u6210\u4E8B\u52A1\uFF0C\u8BF7\u5728 DSH \u4E2D\u5B8C\u6210\u6062\u590D\u540E\u518D\u67E5\u8BE2"), { code: "READ_ONLY_RECOVERY_REQUIRED" });
+  async routeChatInput(sessionKey, inWorkspace) {
+    await this.checkLocation();
+    return this.transaction.readSnapshot(async (get) => {
+      const library = parseJsonFile(await get("library.json"), "library.json");
+      this.checkLibrary(library);
+      if (!inWorkspace && !(library.metadata.guidance?.[sessionKey] ?? true)) return null;
+      const bindings = parseJsonFile(await get("runtime/bindings.json"), "runtime/bindings.json");
+      if (!isRecord(bindings)) return corrupt("\u4F1A\u8BDD\u7ED1\u5B9A\u65E0\u6548");
+      const binding = bindings[sessionKey], target = binding?.activeNovelId || binding?.novelId;
+      const novel = library.novels[target];
+      return novel && !novel.archived ? { novelId: novel.id, title: novel.title } : { novelId: LIBRARY_DISCUSSION, title: "\u4F5C\u54C1\u5E93\u8BA8\u8BBA" };
+    }, (path) => this.readText(path), false, true);
+  }
+  async overlayChatInputs(state, names, receipt, range, cursors = this.views.get(state)?.inboxCursors) {
+    for (const name of names) {
+      if (alreadyArchived(cursors, name)) continue;
+      const segment = await this.activityInbox.read(name);
+      if (!segment) continue;
+      for (const frame of segment.frames) {
+        if (range && (frame.day < range.from || frame.day > range.to)) continue;
+        if (!Object.hasOwn(state.requests, frame.key) && receipt) {
+          const previous = await receipt(frame.key);
+          if (previous) state.requests[frame.key] = previous;
+        }
+        applyChatInput(state, frame);
+      }
+    }
+  }
+  async compactChatInputs() {
+    await this.activityInbox.recoverPrefixes();
+    if (!(await this.activityInbox.list()).length) return;
+    await this.withLock(async () => {
+      const names = (await this.activityInbox.list()).slice(0, 64);
+      if (!names.length) return;
+      const read = await this.openRecords(false), state = read.state, view = this.views.get(state);
+      const cursors = structuredClone(view.inboxCursors ?? {});
+      for (const name of names) {
+        if (alreadyArchived(cursors, name)) continue;
+        const segment = await this.activityInbox.read(name);
+        if (!segment) continue;
+        for (const frame of segment.frames) {
+          const year = frame.day.slice(0, 4);
+          if (read.activityYears.includes(year)) await read.activity([year]);
+          if (!Object.hasOwn(state.requests, frame.key)) await read.receipt(frame.key);
+          applyChatInput(state, frame);
+        }
+        acknowledgeSegment(cursors, name);
+      }
+      view.inboxCursors = cursors;
+      await this.save(state);
+      for (const name of names) await this.activityInbox.retire(name);
+    });
+  }
+  async readActivity(action, args) {
+    const today = localDay(), range = action === "activity.today" ? { from: today, to: today } : activityRange(args);
+    return this.transaction.observeActivity(async (get) => {
+      const json = async (path, optional = false) => {
+        try {
+          return parseJsonFile(await get(path), path);
+        } catch (error) {
+          if (optional && errorCode(error) === "ENOENT") return void 0;
+          throw error;
+        }
+      };
+      const library = await json("library.json", true);
+      if (!library) return void 0;
+      this.checkLibrary(library);
+      if (library.storageVersion !== 5) return void 0;
+      const state = { schemaVersion: 1, novels: structuredClone(library.novels), requests: {}, bindings: {} };
+      const index = await json("activity/index.json", true);
+      if (index && (index.format !== "cuigengji-activity-index" || index.version !== 1 || !Array.isArray(index.years))) return corrupt("\u5199\u4F5C\u8BB0\u5F55\u7D22\u5F15\u65E0\u6548");
+      state.activity = index ? emptyActivity() : normalizeActivity(await json("activity.json", true) ?? library.metadata.activity);
+      for (const year of index?.years || []) {
+        if (!/^\d{4}$/.test(year)) return corrupt("\u5E74\u5EA6\u7D22\u5F15\u65E0\u6548");
+        if (year < range.from.slice(0, 4) || year > range.to.slice(0, 4)) continue;
+        const data = await json("activity/" + year + ".json");
+        if (data?.format !== "cuigengji-activity" || data.version !== 1 || !isRecord(data.daily) || Object.keys(data.daily).some((d) => !d.startsWith(year + "-"))) return corrupt("\u5E74\u5EA6\u5199\u4F5C\u8BB0\u5F55\u65E0\u6548");
+        Object.assign(state.activity.daily, normalizeActivity(data).daily);
+      }
+      for (const [id, novel] of Object.entries(state.novels)) if (!novel.archived && (!args.novelId || id === args.novelId)) {
+        const base = bookPath(id, library.directories);
+        await new ChapterRecords({ version: 5, read: (path, optional) => json(base + "/" + path, optional) }).readIndex(novel);
+      }
+      await this.overlayChatInputs(state, await this.activityInbox.list(), (key) => json("runtime/requests/" + fileId(key) + ".json", true), range, index?.inboxCursors);
+      return state;
+    }, (path) => this.readText(path));
+  }
+  async publishedIndex(checkDirectories = true) {
+    const pending = await this.json("transaction.pending.json", void 0, true);
+    if (pending !== void 0 && !pending?.stamp) throw Object.assign(new Error("\u4F5C\u54C1\u5E93\u6709\u672A\u5B8C\u6210\u4E8B\u52A1\uFF0C\u8BF7\u5728 DSH \u4E2D\u5B8C\u6210\u6062\u590D\u540E\u518D\u67E5\u8BE2"), { code: "READ_ONLY_RECOVERY_REQUIRED" });
     const library = await this.json("library.json", void 0, true);
     if (!library) throw Object.assign(new Error("\u4F5C\u54C1\u5E93\u5C1A\u672A\u51C6\u5907\u597D\uFF0C\u8BF7\u5728 DSH \u4E2D\u5B8C\u6210\u521D\u59CB\u5316"), { code: "READ_ONLY_NOT_READY" });
     this.checkLibrary(library);
-    await this.checkIndexSource(library);
+    if (checkDirectories) await this.checkIndexSource(library);
     if (library.storageVersion !== 5) throw Object.assign(new Error("\u8BF7\u5148\u5728 DSH \u4E2D\u5B8C\u6210\u4F5C\u54C1\u5E93\u5347\u7EA7\uFF1B\u5916\u90E8\u67E5\u8BE2\u4E0D\u4F1A\u81EA\u52A8\u8FC1\u79FB\u4F5C\u54C1"), { code: "READ_ONLY_UPGRADE_REQUIRED" });
-    this.allowCreate = false;
     return library;
   }
   async readIndex() {
     return (await this.begin(false, await this.publishedIndex())).state;
   }
-  /** Fast locked narrow reader for high-frequency session binding/guidance/preset checks.
+  /** Narrow reader inside a validated snapshot or an admission transaction.
    * Falls back (`hit: false`) if the library is uninitialized or below storageVersion 5. */
   async readNarrowSessionState(sessionId, includePromptBook, run) {
-    return this.withLock(async () => {
-      await this.transaction.recover();
-      if (!this.cleaned) {
-        await this.transaction.cleanOrphans();
-        this.cleaned = true;
-      }
-      const library = await this.json("library.json", void 0, true);
-      if (library === void 0 || !isRecord(library) || library.storageVersion !== 5) return { hit: false };
-      this.checkLibrary(library);
-      if (library.storageVersion !== 5) return { hit: false };
-      await this.checkIndexSource(library);
-      this.allowCreate = false;
-      const bindings = await this.json("runtime/bindings.json");
-      if (!isRecord(bindings)) corrupt("\u4F1A\u8BDD\u7ED1\u5B9A\u6570\u636E\u65E0\u6548");
-      if (!includePromptBook) {
-        return { hit: true, value: await run({ library, bindings }) };
-      }
-      const key = digest(sessionId);
-      const guidanceEnabled = library.metadata?.guidance?.[key] ?? true;
-      const rawBinding = bindings[key];
-      const targetId = rawBinding?.activeNovelId || rawBinding?.novelId;
-      if (!guidanceEnabled || !rawBinding || !targetId || !own(library.novels, targetId) || library.novels[targetId].archived) {
-        return { hit: true, value: await run({ library, bindings }) };
-      }
-      const base = bookPath(targetId, library.directories);
-      const project = await this.json(`${base}/project.json`);
-      if (!isRecord(project?.novel) || project.novel.id !== targetId || !Array.isArray(project.sections) || !isRecord(project.preview)) corrupt("\u4F5C\u54C1\u4FE1\u606F\u65E0\u6548");
-      const novel = { ...structuredClone(project.novel), chapters: {}, nodes: {}, edges: {} };
-      const hasCreativeMemory = project.sections.includes("creativeMemory") || await exists(join(this.root, base, creativeMemoryFile));
-      if (hasCreativeMemory) {
-        novel.creativeMemory = "";
-        return { hit: true, value: await run({ library, bindings, novel }) };
-      }
-      if (project.sections.includes("variables")) {
-        novel.variables = await this.json(`${base}/${sectionPaths.variables}`);
-        if (novel.variables?.enabled && rawBinding.chapterId) {
-          const files = {
-            version: library.storageVersion,
-            read: (path, optional) => this.json(`${base}/${path}`, void 0, optional)
-          };
-          await new ChapterRecords(files).readIndex(novel);
-        }
-      }
-      const loadSnapshot = async (_novelId, sid) => {
-        const capturePath = sid ? `${base}/runtime/presets/${digest(sid)}.json` : void 0;
-        const snapshot = capturePath ? await this.json(capturePath, void 0, true) : void 0;
-        if (snapshot !== void 0) {
-          if (!isRecord(snapshot) || typeof snapshot.enabled !== "boolean" || typeof snapshot.name !== "string" || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || typeof snapshot.content !== "string") corrupt("\u4F1A\u8BDD\u9884\u8BBE\u5FEB\u7167\u65E0\u6548");
-          return { snapshot };
-        }
-        const preset = project.sections.includes("preset") ? await this.json(`${base}/${sectionPaths.preset}`) : void 0;
-        return { preset, capturePath };
-      };
-      const saveSnapshot = (path, value) => this.transaction.commit(/* @__PURE__ */ new Map([[path, JSON.stringify(value)]]));
-      return { hit: true, value: await run({ library, bindings, novel, loadSnapshot, saveSnapshot }) };
+    const library = await this.json("library.json", void 0, true);
+    if (library === void 0 || !isRecord(library) || library.storageVersion !== 5) return { hit: false };
+    this.checkLibrary(library);
+    if (library.storageVersion !== 5) return { hit: false };
+    const bindings = await this.json("runtime/bindings.json");
+    if (!isRecord(bindings)) corrupt("\u4F1A\u8BDD\u7ED1\u5B9A\u6570\u636E\u65E0\u6548");
+    if (!includePromptBook) {
+      return { hit: true, value: await run({ library, bindings }) };
+    }
+    const key = digest(sessionId);
+    const guidanceEnabled = library.metadata?.guidance?.[key] ?? true;
+    const rawBinding = bindings[key];
+    const targetId = rawBinding?.activeNovelId || rawBinding?.novelId;
+    if (!guidanceEnabled || !rawBinding || !targetId || !own(library.novels, targetId) || library.novels[targetId].archived) {
+      return { hit: true, value: await run({ library, bindings }) };
+    }
+    const base = bookPath(targetId, library.directories);
+    const project = await this.json(`${base}/project.json`);
+    if (!isRecord(project?.novel) || project.novel.id !== targetId || !Array.isArray(project.sections) || !isRecord(project.preview)) corrupt("\u4F5C\u54C1\u4FE1\u606F\u65E0\u6548");
+    const novel = { ...structuredClone(project.novel), chapters: {}, nodes: {}, edges: {} };
+    const hasCreativeMemory = project.sections.includes("creativeMemory") || await this.publishedText(base + "/" + creativeMemoryFile).then(() => true, (error) => {
+      if (errorCode(error) === "ENOENT") return false;
+      throw error;
     });
+    if (hasCreativeMemory) {
+      novel.creativeMemory = "";
+      return { hit: true, value: await run({ library, bindings, novel }) };
+    }
+    if (project.sections.includes("variables")) {
+      novel.variables = await this.json(`${base}/${sectionPaths.variables}`);
+      if (novel.variables?.enabled && rawBinding.chapterId) {
+        const files = {
+          version: library.storageVersion,
+          read: (path, optional) => this.json(`${base}/${path}`, void 0, optional)
+        };
+        await new ChapterRecords(files).readIndex(novel);
+      }
+    }
+    const loadSnapshot = async (_novelId, sid) => {
+      const capturePath = sid ? `${base}/runtime/presets/${digest(sid)}.json` : void 0;
+      const snapshot = capturePath ? await this.json(capturePath, void 0, true) : void 0;
+      if (snapshot !== void 0) {
+        if (!isRecord(snapshot) || typeof snapshot.enabled !== "boolean" || typeof snapshot.name !== "string" || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || typeof snapshot.content !== "string") corrupt("\u4F1A\u8BDD\u9884\u8BBE\u5FEB\u7167\u65E0\u6548");
+        return { snapshot };
+      }
+      const preset = project.sections.includes("preset") ? await this.json(`${base}/${sectionPaths.preset}`) : void 0;
+      return { preset, capturePath };
+    };
+    return { hit: true, value: await run({ library, bindings, novel, loadSnapshot }) };
   }
   /** Read-only directory statistics, including before an older library has been migrated. */
   async readDirectoryOverview() {
@@ -576,7 +753,8 @@ class ProjectStore extends AtomicStore {
   }
   /** Author transfer picker. Load only the records needed to display selectable content. */
   async readTransferIndex() {
-    const records = await this.openRecords(false);
+    if (await this.storedVersion() !== 5) return this.readStoredWorkspace();
+    const records = await this.openRecords(true);
     for (const id of Object.keys(records.state.novels)) {
       const book = await records.book(id);
       await book.chapterIndex();
@@ -599,8 +777,8 @@ class ProjectStore extends AtomicStore {
     }
     return workspaceSummary(records.state, (await this.requestFiles()).length);
   }
-  async openRecords(readOnly) {
-    const { state, view } = await this.begin(false, readOnly ? await this.publishedIndex() : void 0);
+  async openRecords(readOnly, checkDirectories = true) {
+    const { state, view } = await this.begin(false, readOnly ? await this.publishedIndex(checkDirectories) : void 0);
     return {
       state,
       activityYears: view.activityIndex,

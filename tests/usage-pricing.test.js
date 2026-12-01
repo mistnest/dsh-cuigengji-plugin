@@ -148,7 +148,7 @@ test('upgrading an unpriced ledger repairs once without changing paid records, c
     meta.events.push({id:'saved',sessionId:'legacy',time:off,text:'saved',kind:'complete',pending:false});
     before=structuredClone({cursors:meta.cursors,balances:meta.balances,books:meta.balanceBooks,events:meta.events,config:meta.configRevision,paid:Object.values(page.records).find(r=>r.turn===1)});
   },true);
-  const reopened=new UsageService(root),r=await reopened.report({from:date,to:date,details:true});
+  const reopened=new UsageService(root);await reopened.initialize();const r=await reopened.report({from:date,to:date,details:true});
   assert.equal(r.total.unpriced,0);assert.equal(r.total.calls,2);assert.equal(r.total.tokens,6200);assert.equal(r.total.costs.CNY,'0.007590000');
   assert.deepEqual(r.records.find(r=>r.turn===1),before.paid);
   const after=await store.run(meta=>structuredClone(meta));

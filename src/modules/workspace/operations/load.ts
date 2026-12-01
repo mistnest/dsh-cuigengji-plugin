@@ -24,6 +24,7 @@ async function loadContext(novel: Row, args: Row, binding: Row | undefined, read
 
 export async function loadBookOperation(novel: Row, action: string, args: Row, binding: Row | undefined, read: BookReads) {
   if (action === 'context.readMany') return loadBatchRecords(novel, parseReadItems(args.items), read);
+  if (action === 'preset.read' && !Object.hasOwn(novel,'creativeMemory')) await read.creativeMemory();
   if (action.startsWith('creativeMemory.') || action === 'novel.handoff') {
     await read.creativeMemory();
     if (typeof novel.creativeMemory !== 'string' && novel.preset?.enabled) await read.section('preset');

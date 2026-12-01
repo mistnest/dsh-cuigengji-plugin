@@ -1,13 +1,15 @@
-import { createHash } from "node:crypto";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile, readFile, unlink, rename } from "node:fs/promises";
 import { join } from "node:path";
+import { foldUsage, ledgerSource, notify } from "../ledger/fold.js";
+import { ObserverInbox } from "../../../platform/files/observer-inbox.js";
 import { UsageStore } from "../ledger/store.js";
 import { usageDay, usageError, validateCompanionSettings } from "../pricing/settings.js";
-import { usageEvent, cursorKey } from "../ledger/events.js";
-import { money, validatePrice, builtinPrices, priceProvider } from "../pricing/pricing.js";
+import { cursorKey } from "../ledger/events.js";
+import { validatePrice, builtinPrices } from "../pricing/pricing.js";
 import { observeBalance, reconcileBalance } from "../ledger/balance.js";
 import { ProviderReader, sourceTemplates, validateSource } from "../providers/providers.js";
-import { pricedRecord, pricingVersion, repairPrices } from "../ledger/record-pricing.js";
+import { pricingVersion, repairPrices } from "../ledger/record-pricing.js";
 import { summarize } from "../ledger/totals.js";
 import { readUsageReport } from "./usage-report.js";
 import { compilePresentation } from "./presentation.js";
@@ -15,16 +17,36 @@ import { scanCodex } from "../providers/codex.js";
 import { readUsageImport } from "../ledger/import.js";
 import { companionAsset } from "./assets.js";
 import { builtinUsageAssets } from "./builtins.js";
-const hash = (v) => createHash("sha256").update(v).digest("hex");
 const clone = (v) => structuredClone(v);
 const allAssets = (meta) => [...meta.assets, ...builtinUsageAssets.map((a) => a.asset).filter((a) => !meta.assets.some((row) => row.id === a.id))];
-function notify(meta, event) {
-  if (meta.events.some((e) => e.id === event.id)) return false;
-  meta.events.push(event);
-  meta.events = meta.events.filter((e) => e.pending && !e.resolved || e.time > Date.now() - 7 * 864e5).slice(-300);
-  return true;
+function orderedStreams(batches) {
+  const streams = /* @__PURE__ */ new Map();
+  for (const batch of batches) {
+    const key = cursorKey(batch.source, batch.sessionId);
+    let stream = streams.get(key);
+    if (!stream) {
+      stream = { ...batch, events: [] };
+      streams.set(key, stream);
+    }
+    stream.inherited = Math.max(stream.inherited, batch.inherited);
+    for (const event of batch.events) stream.events.push(event);
+  }
+  for (const stream of streams.values()) stream.events.sort((a, b) => (a.fromSeq ?? a.seq) - (b.fromSeq ?? b.seq) || a.seq - b.seq);
+  return streams;
+}
+function contiguous(stream, committed) {
+  let next = Math.max(stream.inherited, committed + 1);
+  const events = [];
+  for (const event of stream.events) {
+    if (event.seq < next) continue;
+    if ((event.fromSeq ?? event.seq) > next) break;
+    events.push(event);
+    next = event.seq + 1;
+  }
+  return events;
 }
 class UsageService {
+  inbox;
   store;
   reader;
   highPending = [];
@@ -39,32 +61,26 @@ class UsageService {
   sequence = 0;
   listeners = /* @__PURE__ */ new Set();
   pendingSessions = /* @__PURE__ */ new Set();
-  pendingHydrated = false;
   pricingReady;
   scheduledRefresh;
   constructor(root, ctx = {}, options = {}) {
     this.store = new UsageStore(root);
+    this.inbox = new ObserverInbox(join(root, "observer-inbox"));
     this.reader = new ProviderReader(ctx, options.fetch);
   }
   syncPendingSessions(meta) {
     this.pendingSessions.clear();
     for (const e of meta.events) if (e.pending && !e.resolved && e.sessionId) this.pendingSessions.add(e.sessionId);
-    this.pendingHydrated = true;
   }
   hasPendingNotification(sessionId) {
-    return !this.pendingHydrated || this.pendingSessions.has(sessionId);
+    return this.pendingSessions.has(sessionId);
   }
   ensurePrices() {
-    return this.pricingReady ??= (async () => {
-      const needed = await this.store.run((meta) => {
-        this.syncPendingSessions(meta);
-        return meta.pricingVersion !== pricingVersion(meta);
-      });
-      if (needed) await this.enqueue(() => this.store.run(async (meta, load) => {
-        this.syncPendingSessions(meta);
-        if (meta.pricingVersion !== pricingVersion(meta)) await repairPrices(meta, load);
-      }, true));
-    })().catch((error) => {
+    return this.pricingReady ??= this.enqueue(() => this.store.run(async (meta, load, controls) => {
+      this.syncPendingSessions(meta);
+      if (meta.pricingVersion === pricingVersion(meta)) controls.cancelWrite();
+      else await repairPrices(meta, load);
+    }, true), { notify: false }).catch((error) => {
       this.pricingReady = void 0;
       throw error;
     });
@@ -133,8 +149,9 @@ class UsageService {
   }
   start() {
     if (this.timer || this.closed) return;
+    void this.prepareBuiltins().catch((error) => this.observerError("assets", error.message));
     const tick = () => {
-      this.scheduledRefresh = this.refresh().then(() => {
+      this.scheduledRefresh = Promise.all([this.ensurePrices(), this.refresh()]).then(() => {
       }, (error) => {
         this.error = error.message;
       }).finally(() => {
@@ -151,6 +168,7 @@ class UsageService {
     this.closed = true;
     clearTimeout(this.timer);
     await this.scheduledRefresh;
+    await this.builtinFiles;
     await Promise.allSettled([...this.inflight.values()]);
     await this.flush();
   }
@@ -158,87 +176,102 @@ class UsageService {
     if (!events.length) return;
     await this.ensurePrices();
     return this.enqueue((notifyListeners) => this.store.run(async (meta, load, controls) => {
+      const result = await foldUsage(meta, load, sessionId, events, source, inherited, live);
       this.syncPendingSessions(meta);
-      const key = cursorKey(source, sessionId), previousCursor = meta.cursors[key], previousTitle = meta.turns?.[key]?.title;
-      let cursor = previousCursor, notificationChanged = false;
-      const touchedDays = /* @__PURE__ */ new Set(), summarizedInline = /* @__PURE__ */ new Set();
-      for (const event of events) {
-        if (event.seq < inherited) continue;
-        const fold = usageEvent(source, sessionId, event, cursor);
-        if (!fold) {
-          if (live && this.foldNotification(meta, sessionId, event)) notificationChanged = true;
-          continue;
-        }
-        cursor = fold.cursor;
-        if (fold.record && meta.settings.enabled) {
-          const day = cursor.day, page = await load(day), old = page.records[fold.record.id];
-          let record = fold.record;
-          if (old) {
-            record.time = old.time;
-            if (!record.tokens && old.tokens) record = { ...record, tokens: old.tokens, partial: old.partial };
-          }
-          record.source = old?.source || (source === "dsh" ? meta.sources.find((s) => s.enabled && s.template !== "codex" && !!s.provider && priceProvider(s.provider) === priceProvider(record.provider) && (!s.models?.length || s.models.includes(record.model || "")))?.id || source : source);
-          record = pricedRecord(meta, record, old);
-          const currency = record.reportCurrency;
-          page.records[record.id] = record;
-          if (!meta.days.includes(day)) meta.days.push(day);
-          touchedDays.add(day);
-          summarizedInline.delete(day);
-          const turns = meta.turns ??= {}, turn = turns[key];
-          if (!turn || turn.turn !== record.turn) turns[key] = { turn: record.turn, title: cursor.title, records: {} };
-          turns[key].records[record.id] = record;
-          turns[key].title = cursor.title;
-          const budget = money(meta.settings.dailyBudget);
-          if (live && budget > 0n && day === usageDay()) {
-            const cost = Object.values(page.records).reduce((n, r) => n + (r.reportCurrency === currency && r.reportCost ? money(r.reportCost) : 0n), 0n);
-            if (cost >= budget && notify(meta, { id: "budget:" + day, kind: "budget", sessionId, time: event.time || Date.now(), text: "\u4ECA\u65E5\u6A21\u578B\u4F30\u7B97\u5DF2\u8FBE\u5230\u9884\u7B97 " + meta.settings.dailyBudget + " " + currency, pending: false })) notificationChanged = true;
-          }
-          const selected = meta.sources.find((s) => s.id === record.source), sourceBudget = money(selected?.dailyBudget || "0");
-          if (live && selected && sourceBudget > 0n && day === usageDay()) {
-            meta.summaries[day] = summarize(page.records);
-            summarizedInline.add(day);
-            const spent = money(meta.summaries[day]?.sources?.[selected.id]?.costs?.[selected.currency] || "0");
-            if (spent >= sourceBudget && notify(meta, { id: "budget:" + selected.id + ":" + day, kind: "budget", sessionId, time: event.time || Date.now(), text: selected.name + " \u4ECA\u65E5\u6A21\u578B\u4F30\u7B97\u5DF2\u8FBE\u5230\u9884\u7B97 " + selected.dailyBudget + " " + selected.currency, pending: false })) notificationChanged = true;
-          }
-        }
-        if (live && this.foldNotification(meta, sessionId, event)) notificationChanged = true;
-      }
-      for (const day of touchedDays) if (!summarizedInline.has(day)) meta.summaries[day] = summarize((await load(day)).records);
-      const cursorChanged = cursor !== previousCursor && JSON.stringify(cursor) !== JSON.stringify(previousCursor);
-      if (cursor) {
-        meta.cursors[key] = cursor;
-        if (meta.turns?.[key]) meta.turns[key].title = cursor.title;
-      }
-      const titleChanged = meta.turns?.[key]?.title !== previousTitle;
-      this.syncPendingSessions(meta);
-      if (!touchedDays.size && !cursorChanged && !notificationChanged) {
-        controls.cancelWrite();
-        notifyListeners(false);
-        this.error = "";
-        return;
-      }
-      if (touchedDays.size) meta.days.sort();
-      notifyListeners(touchedDays.size > 0 || notificationChanged || titleChanged);
+      if (!result.changed) controls.cancelWrite();
+      notifyListeners(result.notify);
       this.error = "";
     }, true), { background: Boolean(options.background) && !live });
   }
-  foldNotification(meta, sessionId, event) {
-    const type = event.type, d = event.data || {}, time = event.time || Date.now();
-    let changed = false;
-    if (type === "turn/start" || type === "user/message" || type === "approval/decided" || type === "user-questions/resolved" || type === "turn/end" && ["aborted", "error", "blocked"].includes(d.reason?.kind || d.reason)) {
-      for (const e of meta.events) if (e.sessionId === sessionId && e.pending && (type !== "approval/decided" || e.kind === "approval" && (!d.id || e.requestId === d.id))) {
-        e.resolved = true;
-        e.pending = false;
-        changed = true;
+  // Read one ledger baseline for a bounded directory page. Legacy streams need
+  // their normal per-session claim before they can choose a starting cursor.
+  historyCursors(ids, source) {
+    return this.store.run((meta) => new Map(ids.map((id) => [
+      id,
+      source.startsWith("dsh:") && meta.cursors[cursorKey("dsh", id)] ? null : meta.cursors[cursorKey(source, id)]?.seq ?? -1
+    ])));
+  }
+  async ingestHistory(batch, stillCold) {
+    if (!batch.length) return /* @__PURE__ */ new Set();
+    await this.ensurePrices();
+    return this.enqueue((notifyListeners) => this.store.run(async (meta, load, controls) => {
+      let changed = false, notify2 = false;
+      const consumed = /* @__PURE__ */ new Set(), days = /* @__PURE__ */ new Set();
+      for (const entry of batch) {
+        if (!stillCold(entry.sessionId)) continue;
+        const source = ledgerSource(meta, entry.source, entry.sessionId);
+        const events = contiguous(entry, meta.cursors[cursorKey(source, entry.sessionId)]?.seq ?? -1);
+        const result = await foldUsage(meta, load, entry.sessionId, events, entry.source, entry.inherited, false, days);
+        changed ||= result.changed;
+        notify2 ||= result.notify;
+        const high = entry.events.at(-1)?.seq ?? -1;
+        if ((meta.cursors[cursorKey(source, entry.sessionId)]?.seq ?? -1) >= high) consumed.add(entry.sessionId);
+      }
+      for (const day of days) meta.summaries[day] = summarize((await load(day)).records);
+      if (!changed) controls.cancelWrite();
+      notifyListeners(notify2);
+      return consumed;
+    }, true), { background: true });
+  }
+  overlay;
+  drainObserver;
+  sessionSource = "dsh";
+  attachObserver(snapshot, drain, source) {
+    this.overlay = snapshot;
+    this.drainObserver = drain;
+    this.sessionSource = source;
+  }
+  async drain(id) {
+    await this.drainObserver?.(id);
+    await this.flush();
+  }
+  observed() {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
       }
     }
-    const kind = type === "turn/end" && (!d.reason || d.reason === "completed" || d.reason?.kind === "completed") ? "complete" : type === "approval/asked" ? "approval" : type === "user-questions/asked" ? "question" : null;
-    if (kind && notify(meta, { id: hash(sessionId + ":" + event.seq + ":" + kind), kind, sessionId, time, ...kind === "approval" && typeof d.id === "string" ? { requestId: d.id } : {}, text: kind === "complete" ? "\u8FD9\u4E00\u8F6E\u5DF2\u5B8C\u6210\u3002" : kind === "approval" ? "\u6709\u4E00\u9879\u64CD\u4F5C\u7B49\u4F60\u786E\u8BA4\u3002" : "AI \u6709\u95EE\u9898\u60F3\u8BF7\u4F60\u51B3\u5B9A\u3002", pending: kind !== "complete" })) changed = true;
-    return changed;
+  }
+  async initialize() {
+    await this.ensurePrices();
+    await this.prepareBuiltins();
+  }
+  async recoverInbox() {
+    await this.inbox.recoverPrefixes();
+    const segments = await this.inbox.list();
+    const batches = await Promise.all(segments.map((name) => this.inbox.read(name)));
+    const streams = orderedStreams(batches.flatMap((segment) => segment?.frames ?? []));
+    const committed = /* @__PURE__ */ new Map();
+    for (const [key, stream] of streams) {
+      const cursor = await this.claimObserverCursor(stream.sessionId, stream.source);
+      const events = contiguous(stream, cursor);
+      if (events.length) await this.ingest(stream.sessionId, events, stream.source, stream.inherited, true);
+      committed.set(key, events.at(-1)?.seq ?? cursor);
+    }
+    for (const segment of batches) if (segment && segment.frames.every(
+      (batch) => batch.events.at(-1).seq <= (committed.get(cursorKey(batch.source, batch.sessionId)) ?? -1)
+    )) await this.inbox.retire(segment.name);
+  }
+  async view(read) {
+    const tail = this.overlay?.() || [];
+    const segments = await this.inbox.list();
+    for (const name of segments) {
+      const batch = await this.inbox.read(name);
+      if (batch) tail.push(...batch.frames);
+    }
+    const streams = orderedStreams(tail);
+    return this.store.run(async (meta, load) => {
+      for (const entry of streams.values()) {
+        const cursor = meta.cursors[cursorKey(ledgerSource(meta, entry.source, entry.sessionId), entry.sessionId)];
+        const events = contiguous(entry, cursor?.seq ?? -1);
+        if (events.length) await foldUsage(meta, load, entry.sessionId, events, entry.source, entry.inherited, true);
+      }
+      return read(meta, load);
+    });
   }
   async configuration() {
-    await this.ensurePrices();
-    return this.store.run((meta) => ({ revision: meta.configRevision || 0, settings: clone(meta.settings), sources: clone(meta.sources), prices: clone(meta.prices), builtinPrices: builtinPrices(), observedModels: [...new Map(Object.values(meta.summaries).flatMap((s) => Object.entries(s.models || {}))).values()].map((m) => ({ provider: m.provider, model: m.model })), templates: sourceTemplates(), assets: clone(allAssets(meta)), error: this.statusError, root: this.store.root }));
+    return this.view((meta) => ({ revision: meta.configRevision || 0, settings: clone(meta.settings), sources: clone(meta.sources), prices: clone(meta.prices), builtinPrices: builtinPrices(), observedModels: [...new Map(Object.values(meta.summaries).flatMap((s) => Object.entries(s.models || {}))).values()].map((m) => ({ provider: m.provider, model: m.model })), templates: sourceTemplates(), assets: clone(allAssets(meta)), error: this.statusError, root: this.store.root }));
   }
   async configure(args) {
     await this.ensurePrices();
@@ -286,8 +319,7 @@ class UsageService {
     }, true));
   }
   async report(args = {}) {
-    await this.ensurePrices();
-    return this.store.run(async (meta, load) => {
+    return this.view(async (meta, load) => {
       const report = await readUsageReport(meta, load, args);
       return { ...report, error: this.statusError, revision: meta.revision };
     });
@@ -354,28 +386,38 @@ class UsageService {
   }
   builtinFiles;
   prepareBuiltins() {
-    return this.builtinFiles ??= (async () => {
-      await mkdir(join(this.store.root, "assets"), { recursive: true, mode: 448 });
-      for (const a of builtinUsageAssets) try {
-        await writeFile(join(this.store.root, "assets", a.asset.file), a.data, { flag: "wx", mode: 384 });
-      } catch (e) {
-        if (e.code !== "EEXIST") throw e;
+    return this.builtinFiles ??= this.enqueue(async () => {
+      const directory = join(this.store.root, "assets");
+      await mkdir(directory, { recursive: true, mode: 448 });
+      for (const { asset, data } of builtinUsageAssets) {
+        const path = join(directory, asset.file);
+        const previous = await readFile(path).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (previous?.equals(data)) continue;
+        const stage = join(directory, ".builtin-" + randomUUID());
+        try {
+          await writeFile(stage, data, { flag: "wx", mode: 384, flush: true });
+          await rename(stage, path);
+        } finally {
+          await unlink(stage).catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+        }
       }
-    })().catch((e) => {
+    }, { background: true, notify: false }).catch((error) => {
       this.builtinFiles = void 0;
-      throw e;
+      throw error;
     });
   }
   async presentation(args = {}) {
-    await this.prepareBuiltins();
-    await this.ensurePrices();
-    return this.store.run(async (meta, load) => {
-      this.syncPendingSessions(meta);
+    const snapshot = await this.view(async (meta, load) => {
       const reportResult = await readUsageReport(meta, load, {});
       const report = { ...reportResult, error: this.statusError, revision: meta.revision };
-      const turn = meta.turns?.[cursorKey("dsh", args.sessionId || "")];
-      return compilePresentation({ ...meta, assets: allAssets(meta) }, { ...report, turn: turn ? { ...summarize(turn.records), title: turn.title } : {} }, { ...args, select: (id, cycle, count, weights) => this.choose((args.sessionId || "") + ":" + id, cycle, count, weights) }, ++this.sequence, this.store.root);
+      const turn = meta.turns?.[cursorKey(ledgerSource(meta, this.sessionSource, args.sessionId || ""), args.sessionId || "")];
+      return { meta: { ...meta, assets: allAssets(meta) }, report: { ...report, turn: turn ? { ...summarize(turn.records), title: turn.title } : {} } };
     });
+    return compilePresentation(snapshot.meta, snapshot.report, { ...args, select: (id, cycle, count, weights) => this.choose((args.sessionId || "") + ":" + id, cycle, count, weights) }, ++this.sequence, this.store.root);
   }
   async asset(args) {
     if (args.action === "read") return this.store.run(async (m) => {
@@ -403,7 +445,6 @@ class UsageService {
     }, true));
   }
   async dispatch(action, args = {}) {
-    await this.ensurePrices();
     if (action === "usage.config") return this.configuration();
     if (action === "usage.configure") return this.configure(args);
     if (action === "usage.report") return this.report(args);
@@ -420,24 +461,32 @@ class UsageService {
       if (!ledger) usageError("\u6B64\u6765\u6E90\u6CA1\u6709\u4F59\u989D\u8BB0\u5F55");
       return reconcileBalance(ledger, args);
     }, true));
-    if (action === "usage.ack" || action === "usage.delivered") return this.enqueue(() => this.store.run((m) => {
-      const e = m.events.find((e2) => e2.id === args.id);
-      if (e) {
-        if (action === "usage.ack") {
-          e.resolved = true;
-          e.pending = false;
-        } else e.deliveredAt ??= Date.now();
-      }
-      this.syncPendingSessions(m);
-      return { ok: true };
-    }, true));
-    if (action === "usage.export") return this.store.run(async (m, load) => ({ kind: "cuigengji-usage", version: 1, meta: m, pages: await Promise.all(m.days.map(async (day) => ({ day, ...await load(day) }))), assets: await Promise.all(allAssets(m).map(async (a) => ({ ...a, data: (builtinUsageAssets.find((row) => row.asset.id === a.id)?.data || await readFile(join(this.store.root, "assets", a.file))).toString("base64") }))) }));
+    if (action === "usage.ack" || action === "usage.delivered") {
+      const pending = await this.view((m) => m.events.find((e) => e.id === args.id));
+      if (pending?.sessionId && this.drainObserver) await this.drainObserver(pending.sessionId);
+      return this.enqueue(() => this.store.run((m) => {
+        const e = m.events.find((e2) => e2.id === args.id);
+        if (e) {
+          if (action === "usage.ack") {
+            e.resolved = true;
+            e.pending = false;
+          } else e.deliveredAt ??= Date.now();
+        }
+        this.syncPendingSessions(m);
+        return { ok: true };
+      }, true));
+    }
+    if (action === "usage.export") return this.view(async (m, load) => ({ kind: "cuigengji-usage", version: 1, meta: m, pages: await Promise.all(m.days.map(async (day) => ({ day, ...await load(day) }))), assets: await Promise.all(allAssets(m).map(async (a) => ({ ...a, data: (builtinUsageAssets.find((row) => row.asset.id === a.id)?.data || await readFile(join(this.store.root, "assets", a.file))).toString("base64") }))) }));
     if (action === "usage.importPreview" || action === "usage.import") {
       const input = readUsageImport(args.input);
+      if (action === "usage.importPreview") return this.view(async (_meta, load) => {
+        let duplicates = 0;
+        for (const r of input.records) if ((await load(usageDay(r.time))).records[r.id]) duplicates++;
+        return { ...input, records: void 0, native: void 0, count: input.records.length - duplicates, duplicates };
+      });
       return this.enqueue(() => this.store.run(async (meta, load) => {
         let duplicates = 0;
         for (const r of input.records) if ((await load(usageDay(r.time))).records[r.id]) duplicates++;
-        if (action === "usage.importPreview") return { ...input, records: void 0, native: void 0, count: input.records.length - duplicates, duplicates };
         if (args.expectedDigest !== input.digest) usageError("\u5BFC\u5165\u5185\u5BB9\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8", "CONFLICT");
         for (const r of input.records) {
           const day = usageDay(r.time), page = await load(day);
@@ -480,11 +529,20 @@ class UsageService {
     }
     usageError("\u65E0\u6548\u7684\u8BB0\u8D26\u64CD\u4F5C");
   }
-  async cursor(sessionId, source = "dsh") {
+  async claimObserverCursor(sessionId, source) {
+    const legacy = cursorKey("dsh", sessionId);
+    const inspect = (m) => source.startsWith("dsh:") && m.cursors[legacy] && !m.legacySessionOrigins?.[legacy];
+    if (await this.store.run(inspect)) await this.enqueue(() => this.store.run((m, _load, controls) => {
+      if (inspect(m)) ledgerSource(m, source, sessionId);
+      else controls.cancelWrite();
+    }, true), { notify: false });
     return this.store.run((m) => {
       this.syncPendingSessions(m);
-      return m.cursors[cursorKey(source, sessionId)]?.seq ?? -1;
+      return m.cursors[cursorKey(ledgerSource(m, source, sessionId), sessionId)]?.seq ?? -1;
     });
+  }
+  async cursor(sessionId, source = "dsh") {
+    return this.store.run((m) => m.cursors[cursorKey(ledgerSource(m, source, sessionId), sessionId)]?.seq ?? -1);
   }
   async notification(event) {
     return this.enqueue(() => this.store.run((m) => {

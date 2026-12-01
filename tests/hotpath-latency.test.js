@@ -1,6 +1,14 @@
+import {Context} from '@deepseek-ai/cordis';
+import Sessions from '@deepseek-ai/dsh-session';
+import Llm,{LlmAdapter,createAssistantMessage,createUserMessage} from '@deepseek-ai/dsh-llm';
+import * as Checkpoint from '@deepseek-ai/dsh-session-checkpoint-policy';
+import {channel} from 'node:diagnostics_channel';
+import {LibraryService} from '../src/composition/library-runtime.ts';
+import {registerConversationActivity} from '../src/modules/access/dsh/conversation-activity.ts';
+import {markObserverStage} from '../src/modules/access/dsh/observer-checkpoint.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UsageService } from '../src/modules/usage/reports/service.ts';
@@ -85,6 +93,7 @@ test('live session/flush checkpoints never block on hung catchup replays and ski
     data: { turn: 1, step: 1, usage: sample, message: { source: route, content: [{ type: 'text', text: 'x'.repeat(50_000) }] } },
   });
   await handlers['session/flush']({ id: 'live-chat' });
+  await service.drain('live-chat');
   const savesAfterFirstMessage = metaSaves;
   assert.equal(savesAfterFirstMessage - savesBeforeTurn, 3);
 
@@ -109,6 +118,9 @@ test('live session/flush checkpoints never block on hung catchup replays and ski
     data: { turn: 1, step: 2, usage: sample, message: { source: route } },
   });
   await handlers['session/flush']({ id: 'live-chat' });
+  const immediate=await service.report({from:day,to:day});
+  assert.equal(immediate.total.calls,2);assert.equal(immediate.total.tokens,4400);
+  await service.drain('live-chat');
   const savesAfterSecondMessage = metaSaves;
   assert.equal(savesAfterSecondMessage - savesAfterFirstMessage, 2, 'subsequent record page commit uses 2 saves');
 
@@ -120,6 +132,7 @@ test('live session/flush checkpoints never block on hung catchup replays and ski
     data: { turn: 1, reason: { kind: 'completed' } },
   });
   await handlers['session/flush']({ id: 'live-chat' });
+  await service.drain('live-chat');
   assert.equal(metaSaves - savesAfterSecondMessage, 1, 'metadata-only notification commit saves metadata once');
 
   const report = await service.report({ from: day, to: day, details: true });
@@ -186,9 +199,11 @@ test('live session/flush checkpoints never block on hung catchup replays and ski
   const reportAfterEio = await service.report({ from: day, to: day, details: true });
   assert.equal(reportAfterEio.total.calls, 6);
   assert.equal(reportAfterEio.total.tokens, 13200);
+  await service.drain('live-chat');
+  assert.equal((await new UsageService(root).report({from:day,to:day})).total.calls,6);
 });
 
-test('combined prompt + pre-step narrow read uses one lock per step and sees external Store updates while preserving pinned templates', async t => {
+test('combined prompt + pre-step narrow read uses one admission lock per run and sees external Store updates while preserving pinned templates', async t => {
   const root = await mkdtemp(join(tmpdir(), 'cg-hotpath-prompt-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -239,7 +254,8 @@ test('combined prompt + pre-step narrow read uses one lock per step and sees ext
   assert.equal(locks, 1, 'unbound assemble + pre-step should acquire Store lock once');
   assert.ok(unbound.sections.some(s => s.name === 'cuigengji:writing'));
   assert.ok(!unbound.sections.some(s => s.name === 'cuigengji:preset'));
-  listeners['agent/status']({ agent: { id: 'fresh-chat' }, status: 'idle' });
+  locks=0;await runStepHooks('fresh-chat');assert.equal(locks,0,'unbound steady step');
+  await listeners['agent/status']({ agent: { id: 'fresh-chat' }, status: 'idle' });
 
   // Bind author-session and run step 1: 1 lock total, captures preset snapshot & protects active novel!
   await store.dispatch('binding.set', { novelId: novel.id }, human);
@@ -270,11 +286,112 @@ test('combined prompt + pre-step narrow read uses one lock per step and sees ext
     requestId: 'next-weather',
   }, human);
 
-  // Step 2 sees the external variable update in 1 lock while keeping the session's pinned template!
+  // Step 2 sees the external variable update without a lock while keeping the session's pinned template!
   locks = 0;
   const step2 = await runStepHooks('author-session');
-  assert.equal(locks, 1);
+  assert.equal(locks, 0);
   assert.equal(step2.sections.find(s => s.name === 'cuigengji:preset').text, '作者的写作要求：\n窗外天气：暴雪');
 
-  listeners['agent/status']({ agent: { id: 'author-session' }, status: 'idle' });
+  await listeners['agent/status']({ agent: { id: 'author-session' }, status: 'idle' });
+
+  const generation=async()=>JSON.parse(await readFile(join(root,'runtime/head.json'),'utf8')).generation;
+  const commit=t.mock.method(store.transaction,'commit');
+  for(const sessionId of ['guidance-off','memory-owner']){
+    const author={kind:'human',sessionId};
+    await store.dispatch('binding.set',{novelId:novel.id},author);
+    if(sessionId==='guidance-off')await store.dispatch('guidance.set',{enabled:false},author);
+    else{
+      const base=await store.dispatch('creativeMemory.read',{novelId:novel.id,full:true},author);
+      await store.dispatch('creativeMemory.update',{novelId:novel.id,expectedRevision:base.revision,expectedHash:base.contentHash,content:'作品创作记忆',requestId:'memory-gate'},author);
+    }
+    const before=await generation();commit.mock.resetCalls();
+    const assembled=await runStepHooks(sessionId);
+    assert.ok(!assembled.sections.some(s=>s.name==='cuigengji:preset'&&!s.retire));
+    await listeners['agent/status']({agent:{id:sessionId},status:'idle'});
+    assert.equal(commit.mock.callCount(),0,sessionId);assert.equal(await generation(),before,sessionId);
+  }
+});
+
+test('real DSH checkpoints enter the adapter while replay, ledger, and project writer remain blocked', {timeout:10000}, async t=>{
+  const parent=await mkdtemp(join(tmpdir(),'cg-checkpoint-three-gates-'));
+  const oldHome=process.env.DSH_HOME;process.env.DSH_HOME=join(parent,'isolated-profile');
+  const ctx=new Context(),library=new LibraryService(join(parent,'library'));
+  const service=new UsageService(join(parent,'usage'),{}, {fetch:async()=>{throw Error('synthetic test is offline');}});
+  const historical=Promise.withResolvers(),historyStarted=Promise.withResolvers();
+  const ledger=Promise.withResolvers(),ledgerStarted=Promise.withResolvers();
+  let releaseProject,unblocked=false;
+  const timings=[],sink=data=>timings.push(data),trace=channel('cuigengji.observer.latency');
+  trace.subscribe(sink);
+  t.after(async()=>{
+    unblocked=true;historical.resolve();ledger.resolve();
+    if(releaseProject)await releaseProject();
+    try{await ctx.fiber.dispose();}finally{
+      trace.unsubscribe(sink);if(oldHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=oldHome;
+      await rm(parent,{recursive:true,force:true});
+    }
+  });
+  await library.current.maintenance.ensureReady();
+  await service.initialize();
+  await ctx.plugin(Sessions);await ctx.plugin(Llm);
+  ctx.provide('sessionPersistence',{root:join(parent,'history'),list:async()=>[],open:async id=>{
+    if(id==='hung'){historyStarted.resolve();await historical.promise;}
+    return {inheritedEventCount:0,read:async()=>({events:[]}),close:async()=>{}};
+  }});
+  Checkpoint.apply(ctx);
+  registerUsage(ctx,service);registerConversationActivity(ctx,library);
+  class OfflineAdapter extends LlmAdapter {
+    async resolveModel(provider,id){return {provider,id,name:id};}
+    async *stream(options){
+      assert.equal(unblocked,false);markObserverStage('adapter-enter',options.sessionId);
+      yield {type:'text-delta',text:'ok'};
+    }
+  }
+  ctx.llm.registerAdapter(['fixture'],new OfflineAdapter());
+  const original=service.store.metadata.save.bind(service.store.metadata);
+  service.store.metadata.save=async state=>{
+    if(state.pending){ledgerStarted.resolve();await ledger.promise;}
+    return original(state);
+  };
+  ctx.sessions.create('hung',{meta:{cwd:parent}});await historyStarted.promise;
+  const session=ctx.sessions.create('writer',{meta:{cwd:library.current.store.root}});
+  const signal=new AbortController().signal;
+  releaseProject=await library.current.store.acquire();
+  session.append('turn/start',{turn:1});
+  session.append('step/start',{turn:1,step:1});
+  session.append('assistant/message',{turn:1,step:1,usage:sample,message:createAssistantMessage({source:route,content:[]})},{surfaceOp:'append'});
+  await ledgerStarted.promise;
+  session.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:'三个字'}]}),{surfaceOp:'append'});
+  const elapsed=[],adapterElapsed=[];
+  for(let step=2;step<=4;step++){
+    const started=performance.now();
+    await ctx.waterfall('agent/pre-step',{agent:{session}},async()=>({kind:'enter'}));
+    session.append('step/start',{turn:1,step});
+    const chunks=[];
+    for await(const chunk of ctx.llm.stream({provider:'fixture',model:'offline',sessionId:session.id,messages:[],tools:[],signal}))chunks.push(chunk);
+    assert.equal(chunks[0]?.type,'text-delta',JSON.stringify(chunks));
+    const entered=timings.findLast(row=>row.stage==='adapter-enter'),first=timings.findLast(row=>row.stage==='first-chunk');
+    const handoff=timings.findLast(row=>row.stage==='handoff-complete');
+    assert.ok(started<=handoff.at&&handoff.at<=entered.at&&entered.at<=first.at);
+    adapterElapsed.push(entered.at-started);elapsed.push(first.at-started);
+  }
+  const report=await service.report({details:true});
+  assert.equal(report.total.calls,1);assert.equal(report.total.tokens,2200);
+  const pet=await service.presentation({sessionId:session.id});
+  assert.equal(pet.summary.calls,1);assert.equal(pet.summary.tokens,2200);
+  session.append('turn/end',{turn:1,reason:{kind:'completed'}});
+  await ctx.sessions.flush(session);
+  assert.equal((await service.presentation()).notification?.kind,'complete');
+  session.append('approval/asked',{id:'fixture-approval'});
+  await ctx.sessions.flush(session);
+  assert.equal((await service.presentation()).notification?.kind,'approval');
+  const stats=await new Store(library.current.store.root).dispatch('activity.stats',{}, {kind:'human'});
+  assert.equal(stats.stats.conversationInput,3);
+  for(const phase of ['checkpoint-start','handoff-complete','adapter-enter','first-chunk'])assert.ok(timings.some(row=>row.stage===phase),phase);
+  assert.ok(elapsed.every(ms=>ms<200),JSON.stringify(elapsed));
+  t.diagnostic('checkpoint to fake adapter entry ms: '+adapterElapsed.map(ms=>ms.toFixed(2)).join(', '));
+  t.diagnostic('checkpoint to fake first chunk ms: '+elapsed.map(ms=>ms.toFixed(2)).join(', '));
+  assert.equal(unblocked,false);unblocked=true;historical.resolve();ledger.resolve();await releaseProject();releaseProject=undefined;
+  await service.drain();await library.current.store.compactChatInputs();
+  assert.equal((await new UsageService(service.store.root).report()).total.tokens,2200);
+  assert.equal((await new Store(library.current.store.root).dispatch('activity.today')).stats.conversationInput,3);
 });

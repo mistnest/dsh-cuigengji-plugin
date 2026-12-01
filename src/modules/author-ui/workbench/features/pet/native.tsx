@@ -28,6 +28,7 @@ export function NativeCompanion({ rpc, sessionId, sessionStatus, openDetails, op
   const [available, setAvailable] = useState<boolean | null>(desktop ? null : false);
   useEffect(() => {
     if (!desktop) { publish({ mode: 'window', error: '' }); return; }
+    const lifetime=new AbortController();
     let alive = true, busy = false, queued = false, initial = true, acknowledged = '', eventSequence = 0, hasEventBaseline = false;
     let resetPosition = false, restart = false, unsupported = false, timer: ReturnType<typeof setTimeout>, cancelRequest: (() => void) | undefined;
     publish({ mode: 'starting', error: '' });
@@ -41,8 +42,8 @@ export function NativeCompanion({ rpc, sessionId, sessionStatus, openDetails, op
       let requestTimer: ReturnType<typeof setTimeout>;
       try {
         const deadline = new Promise<never>((_, reject) => { requestTimer = setTimeout(() => reject(new Error('桌面陪伴连接超时')), 25_000); cancelRequest = () => reject(new Error('cancelled')); });
-        const value = await Promise.race([rpc('pet.desktop', { desktop: true, initial, preferencesChanged: !initial && sentPreferences !== acknowledged,
-          role: sent.role, visible: sent.visible, reduced: sent.reduced, mood: sent.mood, resetPosition: resetting, restart: restarting }, sent.sessionId), deadline]);
+        const value = await Promise.race([rpc('pet.desktop', { desktop: true, command:initial?'initialize':sentPreferences!==acknowledged?'preferences':'heartbeat', initial, preferencesChanged: !initial && sentPreferences !== acknowledged,
+          role: sent.role, visible: sent.visible, reduced: sent.reduced, mood: sent.mood, resetPosition: resetting, restart: restarting }, sent.sessionId,AbortSignal.any([lifetime.signal,AbortSignal.timeout(25000)])), deadline]);
         if (!alive) return;
         initial = false;
         unsupported = value.supported === false;
@@ -78,7 +79,7 @@ export function NativeCompanion({ rpc, sessionId, sessionStatus, openDetails, op
     window.addEventListener('cuigengji:pet:reset-position', reset);
     window.addEventListener('cuigengji:pet:native-retry', retry);
     void run();
-    return () => { alive = false; cancelRequest?.(); request.current = null; clearTimeout(timer); window.removeEventListener('cuigengji:pet:reset-position', reset); window.removeEventListener('cuigengji:pet:native-retry', retry); };
+    return () => { alive = false; lifetime.abort(); cancelRequest?.(); request.current = null; clearTimeout(timer); window.removeEventListener('cuigengji:pet:reset-position', reset); window.removeEventListener('cuigengji:pet:native-retry', retry); };
   }, [rpc, desktop]);
   useEffect(() => { request.current?.(); }, [sessionId, preferences.role, preferences.visible, preferences.reduced, systemReduced, mood]);
   return available === false ? <>{children}</> : null;

@@ -178,9 +178,21 @@ function recordConversationInput(state, args, actor) {
   add(bucket, "human", "conversationInput", args.count);
   return { recorded: true, novelId, count: args.count };
 }
+function applyChatInput(state, frame) {
+  if (!/^[a-f0-9]{64}$/.test(frame.key) || !/^[a-f0-9]{64}$/.test(frame.signature) || !/^\d{4}-\d\d-\d\d$/.test(frame.day) || !Number.isSafeInteger(frame.count) || frame.count <= 0 || !Number.isSafeInteger(frame.time) || !frame.novelId || ["__proto__", "constructor", "prototype"].includes(frame.novelId)) throw Error("Invalid chat input frame");
+  if (Object.hasOwn(state.requests, frame.key)) return;
+  const previous = state.activity?.daily?.[frame.day]?.updatedAt;
+  const bucket = bucketFor(state, frame.day, frame.novelId);
+  add(bucket, "human", "conversationInput", frame.count);
+  const stamp = new Date(frame.time).toISOString(), day = state.activity.daily[frame.day];
+  day.updatedAt = previous && previous > stamp ? previous : stamp;
+  day.titles[frame.novelId] = frame.title;
+  state.requests[frame.key] = { signature: frame.signature, result: { recorded: true, novelId: frame.novelId, count: frame.count }, timestamp: stamp };
+}
 export {
   LIBRARY_DISCUSSION,
   activityRange,
+  applyChatInput,
   emptyActivity,
   localDay2 as localDay,
   mergeActivity,

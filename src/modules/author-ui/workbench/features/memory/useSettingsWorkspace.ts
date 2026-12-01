@@ -16,10 +16,10 @@ export function useSettingsWorkspace({call,novelId,tick,run,busy}:FeatureService
  const request=useRef(0),canvas=useRef<(() => Point)|null>(null);
  const trail=useDetailTrail(node?.id||null);
  const upgraded=useRef<{id:string;promise:Promise<unknown>}|null>(null);
- const resource=useWorkspaceResource<[SettingIndex[],SettingEdge[],GroupItem[]]>(async()=>{
+ const resource=useWorkspaceResource<[SettingIndex[],SettingEdge[],GroupItem[]]>(async signal=>{
    if(upgraded.current?.id!==novelId){const promise=call('graph.workspace.ensure',{novelId,requestId:crypto.randomUUID()});upgraded.current={id:novelId,promise};promise.catch(()=>{upgraded.current=null;});}
    await upgraded.current!.promise;
-   return Promise.all([call('graph.list',{novelId}),call('edge.list',{novelId}),call('graph.groups',{novelId})]);
+   return call('workbench.view',{view:'settings',novelId},signal);
  },[call,novelId,tick,poll],[call,novelId]);
  const pageReady=Boolean(resource.value),nodes=resource.value?.[0]||[],edges=resource.value?.[1]||[],groups=resource.value?.[2]||[];
  const scopeIds=folderId?groupDescendants(groups,folderId):new Set(groups.map(g=>g.id));

@@ -31,8 +31,10 @@ class SettingRecords {
   bodies = /* @__PURE__ */ new Set();
   histories = /* @__PURE__ */ new Set();
   generatedHistories = /* @__PURE__ */ new Set();
-  constructor(files) {
+  virtualHistory;
+  constructor(files, virtualHistory = false) {
     this.files = files;
+    this.virtualHistory = virtualHistory;
   }
   get loaded() {
     return this.index !== void 0;
@@ -69,7 +71,7 @@ class SettingRecords {
       const snapshot = initialHistory(novel.nodes[id]);
       versions = [snapshot];
       entry.versions = [without(snapshot, ["content"])];
-      this.generatedHistories.add(id);
+      if (!this.virtualHistory) this.generatedHistories.add(id);
     }
     if (!Array.isArray(versions) || !versions.length) corrupt("\u8BBE\u5B9A\u5386\u53F2\u65E0\u6548");
     let previous = 0;

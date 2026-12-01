@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,readFile,readdir,writeFile,rm,stat,cp} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,readdir,writeFile,rm,stat,cp,rename,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname,basename} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -104,7 +104,11 @@ test('a missing modern index never falls back to an older single-file snapshot',
   await assert.rejects(recovery.restoreIndexCopy(false),{code:'INVALID_INPUT'});
   assert.equal((await recovery.restoreIndexCopy(true)).novels,3);
   assert.equal((await new UpgradeCoordinator(recovery).start()).status,'ready');
-  const files=await snapshot(root);delete files['library.json'];assert.deepEqual(files,before);
+  const files=await snapshot(root);delete files['library.json'];
+  const generation='runtime/head.json';
+  assert.notEqual(files[generation],before[generation],'restoring the published index commits a new activity read generation');
+  assert.equal(JSON.parse(await readFile(join(root,generation),'utf8')).state,'clean');
+  delete files[generation];delete before[generation];assert.deepEqual(files,before);
 });
 
 test('a current library can be copied without inheriting the source report path',async t=>{
@@ -298,4 +302,37 @@ test('a previously configured missing root is reported instead of initialized as
   const target=join(parent,'new-root');
   const created=await libraries.change({mode:'create',path:target,confirm:true});
   assert.equal(created.novels,0);await stat(join(target,'library.json'));
+});
+
+test('physical aliases share one readiness attempt while prompt and status can return before the writer opens',async t=>{
+  const {parent,root}=await temporary(t),alias=join(parent,'alias');
+  await symlink(root,alias,process.platform==='win32'?'junction':'dir');
+  const stores=[new Store(root),new Store(alias)];
+  const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+  let attempts=0;
+  for(const store of stores){
+    const acquire=store.acquire.bind(store);
+    store.acquire=async(...args)=>{attempts++;entered.resolve();await gate.promise;return acquire(...args);};
+  }
+  const [a,b]=stores.map(store=>new UpgradeCoordinator(store));
+  const first=a.start();await entered.promise;
+  const second=b.start();assert.equal(await b.readyForChat(),false);assert.equal((await b.status()).status,'pending');
+  gate.resolve();const reports=await Promise.all([first,second]);
+  assert.equal(attempts,1);assert.ok(reports.every(r=>r.status==='ready'));
+  assert.equal(reports[0].storeUUID,reports[1].storeUUID);
+});
+
+test('a replacement volume at the old path cannot receive writes and reinserting the original restores access',async t=>{
+  const {root,parent}=await temporary(t),mounted=join(parent,'mounted'),other=join(parent,'other');
+  const libraries=new LibraryService(root),{maintenance,store}=libraries.current;
+  await maintenance.ensureReady();const book=await store.dispatch('novel.create',{title:'原盘'},actor);
+  await new UpgradeCoordinator(new Store(other)).ensureReady();
+  await rename(root,mounted);await rename(other,root);
+  const before=await snapshot(root);
+  await assert.rejects(maintenance.ensureReady(),e=>e.details.reason==='LIBRARY_CHANGED'&&e.details.dataRoot===root);
+  await assert.rejects(store.dispatch('novel.create',{title:'不可写入'},actor),{code:'LIBRARY_CHANGED'});
+  assert.deepEqual(await snapshot(root),before);
+  await rename(root,other);await rename(mounted,root);
+  assert.equal((await maintenance.verify()).verified,true);
+  assert.equal((await store.dispatch('novel.list'))[0].id,book.id);
 });

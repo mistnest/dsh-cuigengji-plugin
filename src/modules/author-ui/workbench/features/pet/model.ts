@@ -1,6 +1,6 @@
 export type PetRole = 'bigfish' | 'cuigengji';
 export type PetMood = 'idle' | 'thinking' | 'writing' | 'waiting' | 'celebrate' | 'sleepy' | 'reacting' | 'error';
-export type PetRPC = (action: string, args: Record<string, unknown>, sessionId?: string) => Promise<any>;
+export type PetRPC = (action: string, args: Record<string, unknown>, sessionId?: string, signal?:AbortSignal) => Promise<any>;
 export interface ActivityStats {
   // Prose is the signed net change saved on that day; past days stay fixed.
   proseAdded: number; settingAdded: number; planningChanges: number; conversationInput:number;

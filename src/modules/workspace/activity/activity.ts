@@ -192,3 +192,23 @@ export function recordConversationInput(state:Row,args:Row,actor:Row) {
   add(bucket,'human','conversationInput',args.count);
   return {recorded:true,novelId,count:args.count};
 }
+
+export interface ChatInputFrame {
+  key:string; signature:string; day:string; time:number; count:number; novelId:string; title:string;
+}
+
+/** The route and local day belong to the submitted message. Never resolve them
+ * again against a different binding or timezone during compaction. */
+export function applyChatInput(state:Row,frame:ChatInputFrame) {
+  if(!/^[a-f0-9]{64}$/.test(frame.key)||!/^[a-f0-9]{64}$/.test(frame.signature)||
+      !/^\d{4}-\d\d-\d\d$/.test(frame.day)||!Number.isSafeInteger(frame.count)||frame.count<=0||
+      !Number.isSafeInteger(frame.time)||!frame.novelId||['__proto__','constructor','prototype'].includes(frame.novelId))throw Error('Invalid chat input frame');
+  if(Object.hasOwn(state.requests,frame.key))return;
+  const previous=state.activity?.daily?.[frame.day]?.updatedAt;
+  const bucket=bucketFor(state,frame.day,frame.novelId);
+  add(bucket,'human','conversationInput',frame.count);
+  const stamp=new Date(frame.time).toISOString(),day=state.activity.daily[frame.day];
+  day.updatedAt=previous&&previous>stamp?previous:stamp;
+  day.titles[frame.novelId]=frame.title;
+  state.requests[frame.key]={signature:frame.signature,result:{recorded:true,novelId:frame.novelId,count:frame.count},timestamp:stamp};
+}

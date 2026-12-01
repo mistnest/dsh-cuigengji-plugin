@@ -12,6 +12,7 @@ export interface UpgradeReport {
   fromStorageVersion: number | null; toStorageVersion: number; migrated: boolean;
   backupPath: string | null; backupComplete: boolean; beforeStateDigest: string | null;
   afterStateDigest?: string; summary?: Summary; error?: {code: string; message: string; details?:Record<string,unknown>};
+  storeUUID?: string;
   failedStage?: string;
   auxiliaryMigration?: {files:number};
   auxiliaryStateDigest?: string;

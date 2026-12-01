@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {UsageService} from '../src/modules/usage/reports/service.ts';
+import {mkdtemp,rm,readFile,writeFile,unlink} from 'node:fs/promises';
+import {tmpdir,hostname} from 'node:os';
 import {join} from 'node:path';
 import {LibraryService} from '../src/composition/library-runtime.ts';
 import {registerConversationActivity} from '../src/modules/access/dsh/conversation-activity.ts';
@@ -72,4 +76,116 @@ test('real DSH session publication and flush persist submitted human counts with
   const stats=await store.dispatch('activity.stats',{from:localDay(),to:localDay()},actor);
   assert.equal(stats.stats.conversationInput,7);
   assert.equal((await new Store(store.root).dispatch('activity.stats',{from:localDay(),to:localDay()},actor)).stats.conversationInput,7);
+});
+
+test('two producers can publish through a partially installed archive without double counting', {timeout:10000},async t=>{
+  const {store,session,event,emit,actor,libraries}=await fixture(t);
+  let second;
+  registerConversationActivity({on:(name,fn)=>{if(name==='session/event')second=fn;}},libraries);
+  const first=event('once');
+  await emit(session,first);
+  const installing=Promise.withResolvers(),resume=Promise.withResolvers();
+  const install=store.transaction.applyEntry.bind(store.transaction);
+  store.transaction.applyEntry=async(entry,content)=>{
+    await install(entry,content);
+    if(/^activity\/[0-9]{4}\.json$/.test(entry.path)){installing.resolve();await resume.promise;}
+  };
+  const compacting=store.compactChatInputs();
+  try {
+    await installing.promise;
+    await Promise.all([second(session,first),second(session,event('two'))]);
+    assert.equal((await new Store(store.root).dispatch('activity.today',{},actor)).stats.conversationInput,16);
+  } finally {resume.resolve();await compacting;}
+  assert.ok((await store.activityInbox.list()).length);
+  const archive=await new WorkData(store).export();
+  assert.doesNotMatch(JSON.stringify(archive),/一起 讨论/);
+  await store.compactChatInputs();
+  assert.deepEqual(await store.activityInbox.list(),[]);
+  assert.equal((await new Store(store.root).dispatch('activity.today',{},actor)).stats.conversationInput,16);
+});
+
+test('killing the producer after checkpoint preserves usage and activity without disposal', {timeout:15000},async t=>{
+  const {root,store,actor}=await fixture(t),usageRoot=join(root,'usage');
+  const program=`
+    import {registerUsage} from './src/modules/access/dsh/usage.ts';
+    import {registerConversationActivity} from './src/modules/access/dsh/conversation-activity.ts';
+    import {UsageService} from './src/modules/usage/reports/service.ts';
+    import {LibraryService} from './src/composition/library-runtime.ts';
+    const library=new LibraryService(process.env.TEST_LIBRARY);
+    const usage=new UsageService(process.env.TEST_USAGE,{}, {fetch:async()=>{throw Error('offline');}});
+    usage.ingest=()=>new Promise(()=>{});
+    const listeners=new Map();
+    const ctx={on(name,fn){const list=listeners.get(name)||[];list.push(fn);listeners.set(name,list);}};
+    registerUsage(ctx,usage);registerConversationActivity(ctx,library);
+    const session={id:'kill-test',header:{cwd:library.current.store.root},inheritedEventCount:0};
+    const post=(seq,type,data,other={})=>{for(const fn of listeners.get('session/event'))fn(session,{seq,type,data,time:Date.now(),...other});};
+    post(0,'user/message',{id:'unique',source:{kind:'user'},content:[{type:'text',text:'四个汉字'}]},{surfaceOp:'append'});
+    post(1,'assistant/message',{turn:1,step:1,usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+    post(2,'turn/end',{turn:1,reason:'completed'});
+    await Promise.all(listeners.get('session/flush').map(fn=>fn(session)));
+    process.on('message',()=>{});process.send('checkpoint');
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',program],{windowsHide:true,stdio:['ignore','ignore','pipe','ipc'],
+    env:{...process.env,DSH_HOME:join(root,'dsh'),DSH_PROFILE_DIR:join(root,'profile'),TEST_LIBRARY:store.root,TEST_USAGE:usageRoot}});
+  let stderr='';child.stderr.setEncoding('utf8').on('data',chunk=>{stderr+=chunk;});
+  const exit=once(child,'exit');
+  try {
+    const result=await Promise.race([once(child,'message'),exit]);
+    assert.equal(result[0],'checkpoint',stderr);
+  } finally {child.kill('SIGKILL');await exit;}
+  const restarted=new UsageService(usageRoot);
+  const totals=async()=>{
+    const fresh=new UsageService(usageRoot),report=await fresh.report();
+    assert.equal(report.total.calls,1);assert.equal(report.total.tokens,6);
+    assert.equal((await new Store(store.root).dispatch('activity.today',{},actor)).stats.conversationInput,4);
+  };
+  for(const name of await store.activityInbox.list()){
+    assert.ok(!(await readFile(join(store.activityInbox.directory,name))).includes(Buffer.from('四个汉字')));
+  }
+  await totals();
+  await Promise.all([restarted.recoverInbox(),store.compactChatInputs()]);
+  await totals();
+  assert.deepEqual(await restarted.inbox.list(),[]);assert.deepEqual(await store.activityInbox.list(),[]);
+});
+
+test('crash recovery seals only the checksum-valid prefix and a committed segment survives receipt cleanup',async t=>{
+  const {store,session,event,emit,actor}=await fixture(t);
+  await emit(session,event('partial-first'));
+  const [sealed]=await store.activityInbox.list(),directory=store.activityInbox.directory;
+  const first=await readFile(join(directory,sealed)),second=Buffer.from(first);
+  second.writeUInt32BE(1,4);
+  const length=first.length+second.length;
+  const child=spawn(process.execPath,['-e',''],{windowsHide:true,stdio:'ignore'});
+  await once(child,'exit');
+  const machine=createHash('sha256').update(hostname()).digest('hex').slice(0,16);
+  const partial=sealed.slice(0,50)+length+'.'+machine+'.'+child.pid+'.part';
+  await writeFile(join(directory,partial),Buffer.concat([first,second.subarray(0,second.length-1)]));
+  await unlink(join(directory,sealed));
+  assert.equal((await store.dispatch('activity.today',{},actor)).stats.conversationInput,0);
+  await store.compactChatInputs();
+  assert.equal((await store.dispatch('activity.today',{},actor)).stats.conversationInput,8);
+  // Model a crash after commit, before garbage collection, and subsequent receipt pruning.
+  await writeFile(join(directory,sealed),first);
+  const frame=JSON.parse(first.subarray(40).toString('utf8'));
+  const {fileId}=await import('../src/modules/library/records/project-layout.ts');
+  await unlink(join(store.root,'runtime','requests',fileId(frame.key)+'.json'));
+  const reopened=new Store(store.root);
+  assert.equal((await reopened.dispatch('activity.today',{},actor)).stats.conversationInput,8);
+  await reopened.compactChatInputs();
+  assert.equal((await reopened.dispatch('activity.today',{},actor)).stats.conversationInput,8);
+  assert.deepEqual(await reopened.activityInbox.list(),[]);
+});
+
+test('a routed input survives mount loss between attribution and checkpoint',async t=>{
+  const {store,session,event,actor,libraries}=await fixture(t),handlers={};
+  let online=true;
+  const route=store.routeChatInput.bind(store),check=store.checkLocation.bind(store);
+  store.routeChatInput=async(...args)=>{const target=await route(...args);online=false;return target;};
+  store.checkLocation=async()=>{if(!online)throw Object.assign(Error('offline'),{code:'DATA_ROOT_MISSING'});await check();};
+  const drain=registerConversationActivity({on:(name,fn)=>{handlers[name]=fn;}},libraries,async()=>online);
+  await handlers['session/event'](session,event('mount-loss'));
+  await handlers['session/flush'](session);
+  await assert.rejects(drain,{code:'DATA_ROOT_MISSING'});
+  online=true;await drain();await drain();
+  assert.equal((await store.dispatch('activity.today',{},actor)).stats.conversationInput,8);
 });

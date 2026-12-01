@@ -23,12 +23,12 @@ export interface CompanionSettings {
   moduleLibrary?:BubbleModule[];advanceOnClick?:boolean;
 }
 export interface CompanionAsset {id:string;digest?:string;name:string;kind:'image'|'audio'|'role';mime:string;file:string;size:number;group?:string}
-export interface CompanionEvent {id:string;kind:PetEventKind;sessionId:string;time:number;text:string;pending:boolean;requestId?:string;resolved?:boolean;deliveredAt?:number}
+export interface CompanionEvent {id:string;observerSource?:string;observerSeq?:number;kind:PetEventKind;sessionId:string;time:number;text:string;pending:boolean;requestId?:string;resolved?:boolean;deliveredAt?:number}
 export interface UsageMeta {
   version:1;revision:number;configRevision?:number;settings:CompanionSettings;prices:PriceRule[];sources:UsageSource[];
   days:string[];cursors:Record<string,UsageCursor>;summaries:Record<string,UsageRow>;
   balances:Record<string,UsageRow>;balanceBooks:UsageRow;events:CompanionEvent[];assets:CompanionAsset[];
-  imported:string[];pricingVersion?:string;pending?:{pages:{day:string;records:Record<string,UsageRecord>}[]};
+  imported:string[];legacySessionOrigins?:Record<string,string>;pricingVersion?:string;pending?:{pages:{day:string;records:Record<string,UsageRecord>}[]};
   turns?:Record<string,{turn:number;title?:string;records:Record<string,UsageRecord>}>;
 }
 export interface PetUsageSummary {

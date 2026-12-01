@@ -36,7 +36,7 @@ export function usageEvent(source:string,sessionId:string,event:any,previous?:Us
     if(typeof route.provider==='string'&&route.provider)cursor.provider=route.provider;
     if(typeof route.model==='string'&&route.model)cursor.model=route.model;
     const time=Number.isFinite(event.time)?event.time:Date.now(),tokens=normalizeTokens(sample(d));
-    cursor.id??=source!=='dsh'&&typeof d.usageIdentity==='string'?hash(`${source}:${sessionId}:${d.usageIdentity}`):hash(`${source}:${sessionId}:${d.turn}:${d.step}:${cursor.attempt}`);cursor.day??=usageDay(time);
+    cursor.id??=source!=='dsh'&&!source.startsWith('dsh:')&&typeof d.usageIdentity==='string'?hash(`${source}:${sessionId}:${d.usageIdentity}`):hash(`${source}:${sessionId}:${d.turn}:${d.step}:${cursor.attempt}`);cursor.day??=usageDay(time);
     record={id:cursor.id,source,sessionId,turn:d.turn,step:d.step,attempt:cursor.attempt,time,provider:cursor.provider||null,model:cursor.model||null,tokens,partial:!tokens||tokens.total===undefined&&(tokens.cacheRead===undefined||tokens.cacheWrite===undefined)};
   }
   return {cursor,record};

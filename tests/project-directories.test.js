@@ -126,7 +126,7 @@ test('an interrupted version 2 directory migration resumes before reading or wri
   const expected=await store.load(),legacy=join(root,'interrupted-v2');await versionTwo(legacy,expected);
   const migrating=new Store(legacy),move=migrating.transaction.applyMove.bind(migrating.transaction);let count=0;
   migrating.transaction.applyMove=async operation=>{await move(operation);if(++count===1)throw new Error('目录移动后进程中断');};
-  await assert.rejects(migrating.dispatch('novel.list'),/进程中断/);
+  await assert.rejects(migrating.withLock(()=>migrating.load()),/进程中断/);
   assert.equal((await library(legacy)).storageVersion,2);
   assert.ok(await stat(join(legacy,'transaction.pending.json')));
   const recovered=new Store(legacy);assert.deepEqual(await recovered.load(),expected);

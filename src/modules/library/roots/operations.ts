@@ -9,6 +9,7 @@ export const libraryOperations = defineOperations('library', [
 ]);
 
 export const workspaceDataOperations = defineOperations('workspace', [
+  read('workbench.view'),
   write('workspace.status'),
   write('workspace.export'),
   write('workspace.preview'),

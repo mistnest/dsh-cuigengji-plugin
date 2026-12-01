@@ -153,7 +153,7 @@ test('interrupted migration after deleting a legacy filename resumes with the co
   await versionThree(legacy, expected, (await indexes(root, novel.id)).library.directories);
   const migrating = new Store(legacy), apply = migrating.transaction.applyEntry.bind(migrating.transaction);
   migrating.transaction.applyEntry = async (entry, content) => {await apply(entry, content); if (content === null) throw new Error('删除旧文件后中断');};
-  await assert.rejects(migrating.dispatch('novel.list'), /中断/);
+  await assert.rejects(migrating.withLock(()=>migrating.load()), /中断/);
   assert.equal((await json(join(legacy, 'library.json'))).storageVersion, 3);
   assert.ok(await stat(join(legacy, 'transaction.pending.json')));
   const recovered = new Store(legacy); assert.deepEqual(await recovered.load(), expected);
@@ -283,7 +283,7 @@ test('v4 tree migration recovers after a deleted source file and audit verifies 
   for(const [path,content] of splitWorkspace(expected,directories,4)){await mkdir(dirname(join(source,path)),{recursive:true});await writeFile(join(source,path),content);}
   const migrating=new Store(source),apply=migrating.transaction.applyEntry.bind(migrating.transaction);
   migrating.transaction.applyEntry=async(entry,content)=>{await apply(entry,content);if(content===null)throw Error('目录迁移中断');};
-  await assert.rejects(migrating.dispatch('novel.list'),/目录迁移中断/);
+  await assert.rejects(migrating.withLock(()=>migrating.load()),/目录迁移中断/);
   const recovered=new Store(source);assert.deepEqual(await recovered.load(),expected);assert.deepEqual((await recovered.load()).activity,expected.activity);
   assert.equal((await readdir(join(source,'backups'))).filter(name=>name.startsWith('before-content-tree-')).length,1);
   await assert.rejects(stat(join(source,'transaction.pending.json')),{code:'ENOENT'});

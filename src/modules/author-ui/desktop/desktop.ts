@@ -7,6 +7,7 @@ import type {UsageService} from '../../usage/reports/service.ts';
 
 type Row = Record<string, any>;
 interface Options {
+  view?<T>(read:()=>Promise<T>):Promise<T>;
   supported?: boolean;
   launch?: () => ChildProcessWithoutNullStreams;
   usage?: UsageService;
@@ -40,11 +41,13 @@ export class DesktopPet {
   private launch: () => ChildProcessWithoutNullStreams;
   private root: string;
   private dispatch: (action: string, args: Row, actor: Row) => Promise<any>;
+  private view:<T>(read:()=>Promise<T>)=>Promise<T>;
   private usage?:UsageService;private unsubscribe?:()=>void;private usageReading=false;private bubbleIndex=0;private usageQueued:string[]=[];private usageDebounce:ReturnType<typeof setTimeout>|undefined;
   constructor(root: string, dispatch: (action: string, args: Row, actor: Row) => Promise<any>, options: Options = {}) {
+    this.view=options.view??(read=>read());
     this.root = root; this.dispatch = dispatch;
     this.usage=options.usage;this.unsubscribe=this.usage?.subscribe(()=>{
-      if(this.closed||!this.ready||this.usageDebounce)return;
+      if(this.closed||!this.ready||!this.preferences.visible||this.usageDebounce)return;
       this.usageDebounce=setTimeout(()=>{this.usageDebounce=undefined;void this.refreshUsage();},60);
       this.usageDebounce.unref?.();
     });
@@ -149,7 +152,7 @@ export class DesktopPet {
     };
     this.reading = (async () => {
       try {
-        const result = await Promise.race([read(), deadline]);
+        const result = await Promise.race([this.view(read), deadline]);
         if (!result || generation !== this.generation || this.closed) return;
         // The native bubble only needs one aggregate. Forwarding the full
         // per-book list can exceed the pipe protocol's line limit in a large
@@ -177,8 +180,8 @@ export class DesktopPet {
     if (!this.supported || args.desktop !== true) return { supported: false, available: false };
     if (this.closed) return { supported: true, available: false, error: '桌面陪伴已关闭' };
     await this.loadPreferences();
-    if (args.preferencesChanged === true || args.initial === true && this.revision === 0) this.updatePreferences(args);
-    if (typeof args.reduced === 'boolean' && args.reduced !== this.preferences.reduced) this.updatePreferences({ ...this.preferences, reduced: args.reduced });
+    const command=args.command??(args.initial?'initialize':args.preferencesChanged?'preferences':'heartbeat');
+    if(command==='preferences' || (command==='initialize' && this.revision===0))this.updatePreferences(args);
     const sessionId = typeof args.sessionId === 'string' ? args.sessionId.slice(0, 512) : '';
     if (sessionId !== this.sessionId) { this.sessionId = sessionId; this.generation++; this.cancelRead?.(); this.snapshot = { mood: this.snapshot.mood || 'idle' }; clearTimeout(this.poll); this.poll = undefined; }
     if (typeof args.mood === 'string' && moods.has(args.mood)) this.snapshot.mood = args.mood;

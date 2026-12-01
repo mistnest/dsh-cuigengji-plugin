@@ -41,7 +41,7 @@ export function LibraryDirectory({call}:{call:FeatureCall}){
     if(hasUnsavedDrafts()){setError('还有未保存的编辑，请先保存或处理草稿，再切换作品库。');return;}
     setBusy(true);setError('');try{
       const value=await call('library.change',{mode,path:inspection.path,confirm:true});
-      notifyLibrarySwitched(value.dataRoot);
+      notifyLibrarySwitched(value.dataRoot,value.libraryEpoch);
     }catch(failure:any){setError(failure.message);setBusy(false);}
   };
   const option=modes.find(row=>row.id===mode);

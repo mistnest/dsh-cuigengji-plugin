@@ -51,12 +51,10 @@ class ExternalAccess {
     this.transport = transport((token) => this.authorize(token));
   }
   async configured(work) {
-    const release = await this.config.acquire();
-    try {
-      return await work(await this.config.load());
-    } finally {
-      await release();
-    }
+    return this.config.withLock(async () => work(await this.config.load()));
+  }
+  async readConfig(read) {
+    return read(await this.config.readPublished());
   }
   connectionFile(id) {
     return join(this.options.root, "connections", id + ".json");
@@ -87,7 +85,7 @@ class ExternalAccess {
         if (error.code === "ENOENT") return;
         throw error;
       }
-      const enabled = await this.configured(async (config) => Object.values(config.profiles).some((p) => p.enabled && !p.task));
+      const enabled = await this.readConfig(async (config) => Object.values(config.profiles).some((p) => p.enabled && !p.task));
       if (!enabled) return;
       await this.listen();
       await this.configured(async (config) => {
@@ -129,7 +127,7 @@ class ExternalAccess {
     };
   }
   async status() {
-    return this.configured(async (config) => {
+    return this.readConfig(async (config) => {
       const profiles = Object.values(config.profiles).filter((p) => !p.task);
       return { mode: profiles.some((p) => p.enabled && p.writableModules?.length) ? "read-write" : "read-only", libraryRoot: this.libraries.current.store.root, modules: READER_MODULES, profiles: profiles.map((p) => this.presentation(p)) };
     });
@@ -211,7 +209,7 @@ class ExternalAccess {
   }
   async records(args = {}) {
     if (!uuid(args.id)) fail("INVALID_INPUT", "\u8BF7\u9009\u62E9\u4E00\u4E2A\u8FDE\u63A5");
-    await this.configured(async (config) => {
+    await this.readConfig(async (config) => {
       const profile = config.profiles[args.id];
       if (!profile || profile.task) fail("NOT_FOUND", "\u8FDE\u63A5\u4E0D\u5B58\u5728");
     });
@@ -224,7 +222,7 @@ class ExternalAccess {
   }
   async authorize(token) {
     if (!/^[a-f0-9]{64}$/.test(token)) fail("UNAUTHORIZED", "\u9700\u8981\u6709\u6548\u7684\u5916\u90E8\u8FDE\u63A5");
-    const profile = await this.configured(async (config) => {
+    const profile = await this.readConfig(async (config) => {
       const match = Object.values(config.profiles).find((p) => !p.task && p.enabled && p.tokenHash === hash(token));
       if (!match) fail("UNAUTHORIZED", "\u5916\u90E8\u8FDE\u63A5\u5DF2\u64A4\u9500\u6216\u505C\u7528");
       return structuredClone(match);
@@ -304,6 +302,10 @@ class ExternalAccess {
     const action = typeof body.action === "string" ? body.action : "", args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? body.args : {};
     const started = Date.now();
     let result, error, reader;
+    const verify = () => this.readConfig(async (config) => {
+      const current = config.profiles[profile.id];
+      if (!current?.enabled || current.tokenHash !== profile.tokenHash || current.revision !== profile.revision) fail("CAPABILITY_CHANGED", "\u67E5\u8BE2\u671F\u95F4\u8FDE\u63A5\u6743\u9650\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u8BE2");
+    });
     try {
       const capability = QUERY_CAPABILITIES.find((value) => value.id === action);
       if (!capability) fail("READ_ONLY", "\u5F53\u524D\u67E5\u8BE2\u5165\u53E3\u4EC5\u63A5\u53D7\u5DF2\u5F00\u653E\u7684\u67E5\u9605\u5DE5\u5177");
@@ -316,17 +318,20 @@ class ExternalAccess {
         if (status.status !== "ready") fail("READ_ONLY_NOT_READY", "\u8BF7\u5148\u5728 DSH \u4E2D\u5B8C\u6210\u4F5C\u54C1\u5E93\u68C0\u67E5");
         return this.libraries.current.queries.query(action, args, reader, profile.modules, { novelIds: profile.novelIds, writableModules: profile.writableModules });
       }));
-      await this.configured(async (config) => {
-        const current = config.profiles[profile.id];
-        if (!current?.enabled || current.tokenHash !== profile.tokenHash || current.revision !== profile.revision) fail("CAPABILITY_CHANGED", "\u67E5\u8BE2\u671F\u95F4\u8FDE\u63A5\u6743\u9650\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u67E5\u8BE2");
-      });
-      return result;
+      await verify();
     } catch (failure) {
       error = failure;
       throw failure;
     } finally {
       await this.log(profile, reader?.id, action, args, result, error, started);
     }
+    try {
+      await verify();
+    } catch (failure) {
+      await this.log(profile, reader?.id, action, args, void 0, failure, started);
+      throw failure;
+    }
+    return result;
   }
   async write(profile, body) {
     const action = typeof body.action === "string" ? body.action : "", started = Date.now();

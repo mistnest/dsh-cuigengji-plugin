@@ -26,11 +26,9 @@ function registerRpcRoute(ctx, services) {
           result: failure(invalid("\u65E0\u6548\u7684 RPC \u8BF7\u6C42"))
         });
       }
-      return Response.json({
-        type: "server-response",
-        rpcId,
-        result: await dispatchRpc(message.payload, request.signal)
-      });
+      const result = await dispatchRpc(message.payload, request.signal, false, rpcId);
+      if (result.ok && result.value instanceof ArrayBuffer) return new Response(result.value, { headers: { "content-type": "application/json" } });
+      return Response.json({ type: "server-response", rpcId, result });
     }
   });
 }

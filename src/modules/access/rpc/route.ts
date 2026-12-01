@@ -31,11 +31,9 @@ export function registerRpcRoute(ctx: Context, services: HumanServices) {
           result: failure(invalid('无效的 RPC 请求')),
         });
       }
-      return Response.json({
-        type: 'server-response',
-        rpcId,
-        result: await dispatchRpc(message.payload, request.signal),
-      });
+      const result=await dispatchRpc(message.payload,request.signal,false,rpcId);
+      if(result.ok && result.value instanceof ArrayBuffer)return new Response(result.value,{headers:{'content-type':'application/json'}});
+      return Response.json({type:'server-response',rpcId,result});
     },
   });
 }

@@ -23,7 +23,8 @@ export class SettingRecords {
   private readonly histories = new Set<string>();
   readonly generatedHistories = new Set<string>();
 
-  constructor(files: BookRecordSource) { this.files = files; }
+  private readonly virtualHistory:boolean;
+  constructor(files: BookRecordSource, virtualHistory = false) { this.files = files; this.virtualHistory=virtualHistory; }
   get loaded() { return this.index !== undefined; }
 
   async readIndex(novel: Row) {
@@ -60,7 +61,7 @@ export class SettingRecords {
       const snapshot = initialHistory(novel.nodes[id]);
       versions = [snapshot];
       entry.versions = [without(snapshot, ['content'])];
-      this.generatedHistories.add(id);
+      if (!this.virtualHistory) this.generatedHistories.add(id);
     }
     if (!Array.isArray(versions) || !versions.length) corrupt('设定历史无效');
     let previous = 0;

@@ -14,8 +14,11 @@ class TransferService {
   async locked(fn) {
     return this.store.withLock(async () => fn(await this.store.load()));
   }
+  query(fn) {
+    return this.workData.locked((state) => fn(state), true);
+  }
   async catalog() {
-    return this.store.withLock(async () => {
+    return this.store.withPublishedView(async () => {
       const state = await this.store.readTransferIndex();
       return {
         ...catalog(Object.values(state.novels)),
@@ -158,7 +161,7 @@ class TransferService {
   }
   async preview({ file, options = {} }) {
     const recognized = this.validate(recognize(file, options));
-    return this.locked(
+    return this.query(
       async (state) => (await this.plan(state, recognized, this.options(recognized, options))).preview
     );
   }
@@ -251,12 +254,12 @@ class TransferService {
   }
   async exportPreview({ selection, format = "package" }) {
     if (selection.kind === "workspace")
-      return this.locked((state) => ({
+      return this.query((state) => ({
         counts: counts(Object.values(state.novels)),
         dependencies: [],
         warnings: ["\u5305\u542B\u6240\u6709\u4F5C\u54C1\u3001\u56DE\u6536\u7AD9\u4E0E\u5386\u53F2\u3001\u4F1A\u8BDD\u7ED1\u5B9A\u3001\u8BF7\u6C42\u8BB0\u5F55\u548C\u65E5\u5FD7\u3002DSH \u804A\u5929\u4E0E API \u914D\u7F6E\u4E0D\u5728\u6B64\u5907\u4EFD\u4E2D\u3002"]
       }));
-    return this.locked((state) => {
+    return this.query((state) => {
       this.checkFormat(selection, format);
       const slice = selectProjects(Object.values(state.novels), selection);
       return { counts: counts(slice.projects), dependencies: slice.dependencies, warnings: slice.warnings };
@@ -277,7 +280,7 @@ class TransferService {
         mime: "application/json",
         content: JSON.stringify(await this.workData.export(), null, 2)
       };
-    return this.locked((state) => {
+    return this.query((state) => {
       const slice = selectProjects(Object.values(state.novels), selection);
       const name = (slice.projects.length === 1 ? slice.projects[0].title : `${slice.projects.length}\u90E8\u4F5C\u54C1`).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 100);
       const label = { works: "\u4F5C\u54C1", chapters: "\u6B63\u6587", memory: "\u8BBE\u5B9A", planning: "\u89C4\u5212", preset: "\u5199\u4F5C\u9884\u8BBE" }[selection.kind];

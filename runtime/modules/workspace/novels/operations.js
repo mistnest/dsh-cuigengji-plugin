@@ -11,7 +11,7 @@ const novelOperations = [
   ], "cuigengji_project"),
   ...defineOperations("workspace", [
     write("novel.import"),
-    write("novel.export"),
+    read("novel.export"),
     write("novel.update"),
     write("novel.archive"),
     write("novel.restore", { tier: "advanced" }),

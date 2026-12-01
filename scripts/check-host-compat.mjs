@@ -21,7 +21,7 @@ if(cliMode)assert.ok(argv.includes('--pnpm'),'CLI acceptance needs an explicit p
 const manifest=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
 const root=await mkdtemp(join(tmpdir(),'cuigengji-host-compat-')),home=join(root,'home'),profile=join(home,'profiles/compatibility');
 const runtime=join(dirname(exe),'resources/runtime'), windows=process.env.SystemRoot||'C:\\Windows';
-const env={...process.env,DSH_HOME:home,CUIGENGJI_DATA_ROOT:join(root,'novel-data'),DSH_DESKTOP_NODE_EXECUTABLE:exe,ELECTRON_RUN_AS_NODE:'1',CI:'true',
+const env={...process.env,DSH_HOME:home,CUIGENGJI_USAGE_ROOT:join(home,'cuigengji/usage'),CUIGENGJI_EXTERNAL_ROOT:join(home,'cuigengji/external'),CUIGENGJI_DATA_ROOT:join(root,'novel-data'),DSH_DESKTOP_NODE_EXECUTABLE:exe,ELECTRON_RUN_AS_NODE:'1',CI:'true',
   PNPM_HOME:join(root,'pnpm'),PATH:[cliMode?dirname(exe):join(runtime,'bin'),join(windows,'System32'),windows].join(';')};
 for(const key of ['NODE_OPTIONS','DEEPSEEK_API_KEY','OPENAI_API_KEY','DSH_URL','DSH_TOKEN'])delete env[key];
 const report={ok:false,pluginVersion:manifest.version,hostKind:cliMode?'npm-web':'desktop-bundled-web',modelCalls:0,checks:[]};
@@ -58,7 +58,7 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
     const receive=bytes=>{log+=bytes;const match=log.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+/);if(match){clearTimeout(timer);done(match[0]);}};
     child.stdout.on('data',receive);child.stderr.on('data',receive);child.once('exit',code=>{clearTimeout(timer);reject(new Error('Host exited '+code));});child.once('error',reject);
   });
-  browser=await chromium.launch({headless:true});page=await browser.newPage({locale:'zh-CN',viewport:{width:1600,height:1000}});
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE||undefined});page=await browser.newPage({locale:'zh-CN',viewport:{width:1600,height:1000}});
   const errors=[],failedRpc=[];let sessionId;
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().endsWith('/api/cuigengji/dispatch')){const payload=request.postDataJSON()?.payload;if(payload?.sessionId)sessionId=payload.sessionId;}});

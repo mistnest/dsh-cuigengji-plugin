@@ -9,7 +9,7 @@ interface SnapshotIO {
   saveSnapshot(path:string, snapshot:PresetSnapshot):Promise<void>;
 }
 
-/** The caller holds the project transaction lock while capturing this snapshot. */
+/** The caller supplies a published view and an idempotent capture callback for missing templates. */
 export async function readSessionPreset(novel: Row, args: Row, actor: Row, chapterId: string | undefined, {loadSnapshot, saveSnapshot}: SnapshotIO) {
   const sessionId = actor.kind === 'agent' ? actor.sessionId : undefined;
   const {preset, snapshot, capturePath} = await loadSnapshot(novel.id, sessionId);
@@ -23,7 +23,7 @@ export async function readSessionPreset(novel: Row, args: Row, actor: Row, chapt
     text: effective.content,
     ...(chapterId ? {chapterId, chapterRevision:args.chapterRevision, position:args.position || 'start'} : {}),
   }, actor) : null;
-  // Dispatch holds the store lock. Capture the template only after a
+  // Capture the template only after a
   // successful read, and resolve its variables against current story state.
   if (capturePath) await saveSnapshot(capturePath, effective);
   return rendered ? {...effective, content:rendered.content,

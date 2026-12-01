@@ -43,7 +43,7 @@ const editorFields = [
 
 export function PlanningDetail(props: DetailProps) {
   const resource = useResource(
-    () => props.call('planning.get', { novelId: props.novelId, nodeId: props.id }),
+    signal => props.call('planning.get', { novelId: props.novelId, nodeId: props.id },signal),
     [props.call, props.novelId, props.id, props.latest?.revision],
   );
   return (
@@ -97,7 +97,7 @@ function PlanningEditor({
   const { confirm, ask } = useDialog();
   const refs = useResource<
     [{ id: string; title: string; revision: number }[], { id: string; name: string; type?: string }[]]
-  >(() => Promise.all([call('chapter.list', { novelId }), call('graph.list', { novelId })]), [call, novelId]);
+  >(signal => call('workbench.view',{view:'references',novelId},signal), [call, novelId]);
   const [chapters = [], memory = []] = refs.value || [];
   const [target, setTarget] = useState(''),
     [referenceQuery, setReferenceQuery] = useState(''),

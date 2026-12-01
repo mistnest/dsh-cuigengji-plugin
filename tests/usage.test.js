@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,readFile,mkdir} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,readFile,mkdir,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {UsageService} from '../src/modules/usage/reports/service.ts';
@@ -40,7 +40,8 @@ test('journal recovery completes pages and cursors together after an interrupted
   const root=await fixture(t),store=new UsageStore(root);await store.run(m=>{m.cursors.x={seq:8,turn:1,step:1,attempt:0};m.pending={pages:[{day,records:{a:{id:'a',tokens:null}}}]};},false);
   const initial=await new UsageService(root).configuration();assert.ok(initial.settings);
   const file=join(root,'store.json'),meta=JSON.parse(await readFile(file,'utf8').catch(()=>'null'))||{version:1,revision:0,days:[],cursors:{}};meta.pending={pages:[{day,records:{a:{id:'a',tokens:null}}}]};meta.cursors.x={seq:8};await writeFile(file,JSON.stringify(meta));
-  await store.run(async(m,load)=>{assert.equal(m.cursors.x.seq,8);assert.equal((await load(day)).records.a.id,'a');});assert.equal(JSON.parse(await readFile(file,'utf8')).pending,undefined);
+  await store.run(async(m,load)=>{assert.equal(m.cursors.x.seq,8);assert.equal((await load(day)).records.a.id,'a');});assert.deepEqual(JSON.parse(await readFile(file,'utf8')).pending,meta.pending);
+  await store.run((_m,_load,controls)=>controls.cancelWrite(),true);assert.equal(JSON.parse(await readFile(file,'utf8')).pending,undefined);
 });
 test('provider credentials stay on the host; quota selectors and missing fields retain their meaning',async()=>{
   let options;const reader=new ProviderReader({get:n=>n==='credentials'?{resolve:async()=>({value:'synthetic-key'})}:undefined},async(url,o)=>{options=o;return Response.json({balance_infos:[{currency:'CNY',total_balance:'12.34'}]});});
@@ -109,9 +110,9 @@ test('failed host replay retries from durable events and never loses live usage 
   const service=new UsageService(await fixture(t)),handlers={},entries=[event(0,'assistant/message',{turn:0,step:0,message:{source:route},usage:sample}),event(1,'turn/end',{turn:0},Date.now())];let fail=true,dispose;
   const ctx={on:(name,fn)=>handlers[name]=fn,get:()=>({open:async()=>{if(fail)throw Error('temporary');return {inheritedEventCount:0,read:async(offset,limit)=>({events:entries.filter(e=>e.seq>=offset).slice(0,limit)}),close:async()=>{}};},list:async()=>[]}),effect:fn=>dispose=fn(),logger:{warn:()=>{}}};
   registerUsage(ctx,service);t.after(()=>dispose());
-  handlers['session/event']({id:'replayed'},entries[0]);await handlers['session/flush']({id:'replayed'});assert.match(service.statusError,/重试/);
+  handlers['session/event']({id:'replayed'},entries[0]);await handlers['session/flush']({id:'replayed'});await assert.rejects(service.drain('replayed'),/temporary/);assert.match(service.statusError,/重试/);
   fail=false;handlers['session/event']({id:'replayed'},entries[1]);await handlers['session/flush']({id:'replayed'});
-  assert.equal((await service.report({from:day,to:day})).total.calls,1);assert.equal(service.statusError,'');
+  await service.drain('replayed');assert.equal((await service.report({from:day,to:day})).total.calls,1);assert.equal(service.statusError,'');
   const state=await service.dispatch('usage.export');assert.equal(state.meta.events.length,1);
 });
 
@@ -166,4 +167,67 @@ test('module drops preserve identities and a rejected image merge leaves the ori
   const moved=moveBubbleModule(input,0,1,1,1);assert.deepEqual(moved.map(row=>row.map(m=>m.id)),[['a'],['c','b'],['image']]);
   const split=moveBubbleModule(moved,1,0,3,0);assert.deepEqual(split.map(row=>row.map(m=>m.id)),[['a'],['b'],['image'],['c']]);
   assert.throws(()=>moveBubbleModule(input,2,0,0,1),/独占/);assert.deepEqual(input,before);
+});
+
+test('read endpoints leave a fresh ledger empty and serve builtin assets from memory',async t=>{
+  const root=await fixture(t),service=new UsageService(root,{}, {fetch:async()=>{throw Error('offline');}});
+  const config=await service.configuration();
+  assert.ok((await service.asset({action:'read',id:config.assets[0].id})).data);
+  await service.report();await service.presentation();
+  const backup=await service.dispatch('usage.export');
+  await service.dispatch('usage.importPreview',{input:backup});
+  service.reader.read=async()=>({synthetic:true});
+  assert.deepEqual(await service.dispatch('usage.probe',{id:config.sources[0].id}),{synthetic:true});
+  assert.deepEqual(await readdir(root),[]);
+});
+
+test('a legacy session is claimed once, independent profiles can reuse its id and event sequence',async t=>{
+  const root=await fixture(t),a=new UsageService(root),b=new UsageService(root);
+  const id='same-session',log=[event(0,'assistant/message',{turn:1,step:1,message:{source:route},usage:sample})];
+  await a.ingest(id,log,'dsh');
+  const cursors=await Promise.all([a.claimObserverCursor(id,'dsh:A'),b.claimObserverCursor(id,'dsh:B')]);
+  assert.deepEqual([...cursors].sort((a,b)=>a-b),[-1,0]);
+  await Promise.all([a.ingest(id,log,'dsh:A'),b.ingest(id,log,'dsh:B')]);
+  const fresh=new UsageService(root);
+  assert.equal((await fresh.report({from:day,to:day})).total.calls,2);
+  for(const source of ['dsh:A','dsh:B'])assert.equal(await fresh.claimObserverCursor(id,source),0);
+});
+
+test('a published usage journal serves the post-image during page EIO and retry retains the initialized session',async t=>{
+  const root=await fixture(t),service=new UsageService(root,{}, {fetch:async()=>{throw Error('offline');}});
+  await service.initialize();
+  const entered=Promise.withResolvers(),resume=Promise.withResolvers(),warning=Promise.withResolvers();
+  let first=true,opens=0,dispose;
+  const page=service.store.page.bind(service.store);
+  service.store.page=day=>{
+    const target=page(day),save=target.save.bind(target);
+    target.save=async value=>{
+      if(first){first=false;entered.resolve();await resume.promise;throw Object.assign(Error('injected page write error'),{code:'EIO'});}
+      return save(value);
+    };
+    return target;
+  };
+  const handlers={};
+  registerUsage({on:(name,fn)=>handlers[name]=fn,
+    get:name=>name==='sessionPersistence'?{root,open:async()=>{opens++;return {read:async()=>({events:[]}),close:async()=>{}};},list:async()=>[]}:undefined,
+    effect:fn=>{dispose=fn();},logger:{warn:()=>warning.resolve()}},service);
+  t.after(async()=>{resume.resolve();await dispose();});
+  const session={id:'page-fail'};
+  handlers['session/event'](session,event(0,'assistant/message',{turn:1,step:0,message:{source:route},usage:sample}));
+  await handlers['session/flush'](session);
+  await entered.promise;
+  try {
+    const reopened=new UsageService(root);
+    for(const reader of [service,reopened]){
+      const report=await reader.report({from:day,to:day,details:true});
+      assert.equal(report.total.tokens,3100);assert.equal(report.records.length,1);
+    }
+    assert.ok(JSON.parse(await readFile(join(root,'store.json'),'utf8')).pending);
+  } finally {resume.resolve();}
+  await warning.promise;
+  await service.drain(session.id);
+  assert.equal(opens,1);
+  assert.equal(JSON.parse(await readFile(join(root,'store.json'),'utf8')).pending,undefined);
+  const report=await new UsageService(root).report({from:day,to:day,details:true});
+  assert.equal(report.total.calls,1);assert.equal(report.records.length,1);
 });

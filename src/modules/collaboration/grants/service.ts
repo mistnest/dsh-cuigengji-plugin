@@ -55,7 +55,8 @@ export class ExternalAccess {
     this.config = new AtomicStore(options.root, empty, validate);
     this.transport = transport(token => this.authorize(token));
   }
-  private async configured<T>(work:(config:Config)=>Promise<T>){const release=await this.config.acquire();try{return await work(await this.config.load());}finally{await release();}}
+  private async configured<T>(work:(config:Config)=>Promise<T>){return this.config.withLock(async()=>work(await this.config.load()));}
+  private async readConfig<T>(read:(config:Config)=>T|Promise<T>){return read(await this.config.readPublished());}
   private connectionFile(id:string){return join(this.options.root,'connections',id+'.json');}
   private readerFile(id:string){return join(this.options.root,'sessions',id+'.json');}
   private async writeConnection(profile:Profile,token?:string){
@@ -69,7 +70,7 @@ export class ExternalAccess {
     if(this.starting)return this.starting;
     this.starting=(async()=>{
       try{await readFile(this.config.file);}catch(error:any){if(error.code==='ENOENT')return;throw error;}
-      const enabled=await this.configured(async config=>Object.values(config.profiles).some(p=>p.enabled&&!p.task));
+      const enabled=await this.readConfig(async config=>Object.values(config.profiles).some(p=>p.enabled&&!p.task));
       if(!enabled)return;
       await this.listen();
       await this.configured(async config=>{for(const profile of Object.values(config.profiles).filter(p=>p.enabled&&!p.task))await this.writeConnection(profile);});
@@ -94,7 +95,7 @@ export class ExternalAccess {
       serverName,clientConfig:{mcpServers:{[serverName]:server}},
     };
   }
-  async status(){return this.configured(async config=>{
+  async status(){return this.readConfig(async config=>{
     const profiles=Object.values(config.profiles).filter(p=>!p.task);
     return {mode:profiles.some(p=>p.enabled&&p.writableModules?.length)?'read-write':'read-only',libraryRoot:this.libraries.current.store.root,modules:READER_MODULES,profiles:profiles.map(p=>this.presentation(p))};
   });}
@@ -152,14 +153,14 @@ export class ExternalAccess {
   });}
   async records(args:any={}){
     if(!uuid(args.id))fail('INVALID_INPUT','请选择一个连接');
-    await this.configured(async config=>{const profile=config.profiles[args.id];if(!profile||profile.task)fail('NOT_FOUND','连接不存在');});
+    await this.readConfig(async config=>{const profile=config.profiles[args.id];if(!profile||profile.task)fail('NOT_FOUND','连接不存在');});
     const path=join(this.options.root,'audit',args.id+'.jsonl');
     const text=await readFile(path,'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;});
     return {items:text.trim().split('\n').filter(Boolean).slice(-Math.min(200,Math.max(1,args.limit||50))).map(line=>JSON.parse(line)).reverse()};
   }
   private async authorize(token: string): Promise<AuthorizedReader> {
     if (!/^[a-f0-9]{64}$/.test(token)) fail('UNAUTHORIZED','需要有效的外部连接');
-    const profile = await this.configured(async config => {
+    const profile = await this.readConfig(async config => {
       const match = Object.values(config.profiles).find(p => !p.task && p.enabled && p.tokenHash === hash(token));
       if (!match) fail('UNAUTHORIZED','外部连接已撤销或停用');
       return structuredClone(match);
@@ -199,6 +200,7 @@ export class ExternalAccess {
   private async query(profile:Profile,body:any){
     const action=typeof body.action==='string'?body.action:'',args=body.args&&typeof body.args==='object'&&!Array.isArray(body.args)?body.args:{};
     const started=Date.now();let result:any,error:any,reader:Reader|undefined;
+    const verify=()=>this.readConfig(async config=>{const current=config.profiles[profile.id];if(!current?.enabled||current.tokenHash!==profile.tokenHash||current.revision!==profile.revision)fail('CAPABILITY_CHANGED','查询期间连接权限已变化，请重新查询');});
     try{
       const capability=QUERY_CAPABILITIES.find(value=>value.id===action);
       if(!capability)fail('READ_ONLY','当前查询入口仅接受已开放的查阅工具');
@@ -210,9 +212,14 @@ export class ExternalAccess {
         const status=await this.libraries.current.maintenance.status();if(status.status!=='ready')fail('READ_ONLY_NOT_READY','请先在 DSH 中完成作品库检查');
         return this.libraries.current.queries.query(action,args,reader!,profile.modules,{novelIds:profile.novelIds,writableModules:profile.writableModules});
       }));
-      await this.configured(async config=>{const current=config.profiles[profile.id];if(!current?.enabled||current.tokenHash!==profile.tokenHash||current.revision!==profile.revision)fail('CAPABILITY_CHANGED','查询期间连接权限已变化，请重新查询');});
-      return result;
+      await verify();
     }catch(failure){error=failure;throw failure;}finally{await this.log(profile,reader?.id,action,args,result,error,started);}
+    // The audit append can block. Recheck after its final await before disclosing the result.
+    try{await verify();}catch(failure){
+      await this.log(profile,reader?.id,action,args,undefined,failure,started);
+      throw failure;
+    }
+    return result;
   }
   private async write(profile:Profile,body:Record<string,unknown>){
     const action=typeof body.action==='string'?body.action:'',started=Date.now();

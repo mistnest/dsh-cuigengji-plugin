@@ -18,9 +18,10 @@ try {
   if (!apply) {
     target = join(scratch, 'copy'); await mkdir(target);
     // Copy under the source lock. Never load/migrate the live source in rehearsal mode.
+    const controls=new Set(['control.sqlite','control.sqlite-wal','control.sqlite-shm','control.sqlite-journal','head-handoff'].map(name=>join(source,'runtime',name)));
     for (const entry of await readdir(source, {withFileTypes:true})) {
       if (entry.name === '.lock' || entry.name === 'backups' || entry.name.startsWith('.dead-lock-')) continue;
-      await cp(join(source, entry.name), join(target, entry.name), {recursive:true, errorOnExist:true, force:false});
+      await cp(join(source, entry.name), join(target, entry.name), {recursive:true, errorOnExist:true, force:false,filter:p=>!controls.has(p)});
     }
   }
 } finally {await release();}
@@ -31,7 +32,8 @@ async function fileHashes(root) {
   async function walk(relative='') {
     for (const entry of await readdir(join(root, relative), {withFileTypes:true})) {
       if (!relative && (entry.name === '.lock' || entry.name === 'backups' || entry.name.startsWith('.dead-lock-'))) continue;
-      if (relative === 'runtime' && entry.name === 'transactions') continue;
+      // Transaction staging and the activity reader's publication generation are physical commit metadata.
+      if (relative === 'runtime' && (entry.name === 'transactions' || entry.name === 'activity-publication.json' || entry.name === 'head.json' || entry.name === 'control.sqlite' || entry.name === 'head-handoff')) continue;
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile()) files[path] = createHash('sha256').update(await readFile(join(root, path))).digest('hex');
@@ -42,9 +44,9 @@ async function fileHashes(root) {
 const stripFiles = index => Object.fromEntries(Object.entries(index).map(([id, row]) => {
   const {file, ...value} = row; return [id, value];
 }));
-const store = new Store(target); release = await store.acquire();
+const store = new Store(target);
 let state, previous, current, originalRecords, renamedFiles = 0, checkpoints, indexes;
-try {
+await store.withLock(async()=>{
   assert.ok(!(await readdir(target)).includes('transaction.pending.json'), 'Finish pending storage recovery before auditing a published layout');
   previous = await json(target, 'library.json');
   assert.ok([2, 3, 4, 5].includes(previous.storageVersion), 'Expected a partitioned project layout');
@@ -113,7 +115,7 @@ try {
     assert.ok(checkpoint); assert.deepEqual(await json(target, `backups/${checkpoint}/store.json`), state);
   }
   assert.deepEqual(await store.load(), state);
-} finally {await release();}
+});
 const backup = await new WorkData(store).export(), restored = new Store(join(scratch, 'restored'));
 await new WorkData(restored).import(backup); const restoredState=await restored.load();assert.deepEqual(restoredState, state);assert.deepEqual(restoredState.activity,state.activity);
 const report = {mode:apply ? 'applied' : 'isolated-rehearsal', source, target, fromStorageVersion:previous.storageVersion, storageVersion:STORAGE_VERSION,

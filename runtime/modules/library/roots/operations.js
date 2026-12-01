@@ -7,6 +7,7 @@ const libraryOperations = defineOperations("library", [
   write("library.restoreIndex")
 ]);
 const workspaceDataOperations = defineOperations("workspace", [
+  read("workbench.view"),
   write("workspace.status"),
   write("workspace.export"),
   write("workspace.preview"),

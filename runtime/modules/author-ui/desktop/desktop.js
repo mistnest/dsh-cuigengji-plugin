@@ -28,6 +28,7 @@ class DesktopPet {
   launch;
   root;
   dispatch;
+  view;
   usage;
   unsubscribe;
   usageReading = false;
@@ -35,11 +36,12 @@ class DesktopPet {
   usageQueued = [];
   usageDebounce;
   constructor(root, dispatch, options = {}) {
+    this.view = options.view ?? ((read) => read());
     this.root = root;
     this.dispatch = dispatch;
     this.usage = options.usage;
     this.unsubscribe = this.usage?.subscribe(() => {
-      if (this.closed || !this.ready || this.usageDebounce) return;
+      if (this.closed || !this.ready || !this.preferences.visible || this.usageDebounce) return;
       this.usageDebounce = setTimeout(() => {
         this.usageDebounce = void 0;
         void this.refreshUsage();
@@ -200,7 +202,7 @@ class DesktopPet {
     };
     this.reading = (async () => {
       try {
-        const result = await Promise.race([read(), deadline]);
+        const result = await Promise.race([this.view(read), deadline]);
         if (!result || generation !== this.generation || this.closed) return;
         const { date, novelId, title, stats } = result;
         this.snapshot = { ...this.snapshot, activity: {
@@ -256,8 +258,8 @@ class DesktopPet {
     if (!this.supported || args.desktop !== true) return { supported: false, available: false };
     if (this.closed) return { supported: true, available: false, error: "\u684C\u9762\u966A\u4F34\u5DF2\u5173\u95ED" };
     await this.loadPreferences();
-    if (args.preferencesChanged === true || args.initial === true && this.revision === 0) this.updatePreferences(args);
-    if (typeof args.reduced === "boolean" && args.reduced !== this.preferences.reduced) this.updatePreferences({ ...this.preferences, reduced: args.reduced });
+    const command = args.command ?? (args.initial ? "initialize" : args.preferencesChanged ? "preferences" : "heartbeat");
+    if (command === "preferences" || command === "initialize" && this.revision === 0) this.updatePreferences(args);
     const sessionId = typeof args.sessionId === "string" ? args.sessionId.slice(0, 512) : "";
     if (sessionId !== this.sessionId) {
       this.sessionId = sessionId;

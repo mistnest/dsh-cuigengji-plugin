@@ -21,7 +21,9 @@ async function barrier(path: string) {
   catch (error) {if (process.platform === 'win32' && ['EBADF','EISDIR','EINVAL','ENOSYS','ENOTSUP','EPERM'].includes(errorCode(error))) return; throw error;}
 }
 export async function durableJson(path: string, value: unknown) {
-  await mkdir(dirname(path), {recursive: true, mode: 0o700});
+  if(path.endsWith(join('runtime','upgrade.json'))){
+    await mkdir(dirname(path),{mode:0o700}).catch(error=>{if(error.code!=='EEXIST')throw error;});
+  }else await mkdir(dirname(path), {recursive: true, mode: 0o700});
   const temporary = `${path}.tmp-${randomUUID()}`, handle = await open(temporary, 'wx', 0o600);
   try {await handle.writeFile(JSON.stringify(value, null, 2)); await handle.sync();} finally {await handle.close();}
   await rename(temporary, path); await barrier(dirname(path));
@@ -40,7 +42,7 @@ async function fileHash(path: string) {
   const sha = createHash('sha256'); for await (const chunk of createReadStream(path)) sha.update(chunk); return sha.digest('hex');
 }
 function excluded(path: string) {
-  return path === '.lock' || /^\.dead-lock-/.test(path) || path === 'runtime/upgrade.json' || /^runtime\/upgrade\.json\.tmp-/.test(path);
+  return path === 'runtime/clients' || /^runtime\/active-runs(?:-[a-f0-9-]{36})?\.json(?:\.next)?$/.test(path) || path === 'runtime/head-handoff' || /^runtime\/control\.sqlite(?:-(?:wal|shm|journal))?$/.test(path) || path === '.lock' || /^\.dead-lock-/.test(path) || path === 'runtime/upgrade.json' || /^runtime\/upgrade\.json\.tmp-/.test(path);
 }
 async function copyTree(source: string, target: string, entries: BackupEntry[], path = '') {
   const stat = await lstat(source);

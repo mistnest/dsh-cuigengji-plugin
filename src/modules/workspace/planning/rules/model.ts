@@ -12,7 +12,7 @@ export function ensurePlanning(novel:PlanningNovel):Board {
     return novel.planning;
   }
   const board:Board={formatVersion:2,nodes:{},edges:{},groups:{},pages:{},decorations:{},sequence:0,transactions:[]};
-  if(novel.plan){const id=`legacy-plan-${novel.plan.id}`;board.nodes[id]={id,revision:1,title:'原有规划',summary:'从旧规划完整迁移',content:novel.plan.content,scope:'unspecified',status:'idea',parentId:null,threads:[],chapterRefs:[],memoryRefs:[],deleted:false,updatedAt:novel.plan.updatedAt||new Date().toISOString(),actor:{kind:'migration'}};board.legacy=copy(novel.plan);}
+  if(novel.plan){const id=`legacy-plan-${novel.plan.id}`;board.nodes[id]={id,revision:1,title:'原有规划',summary:'从旧规划完整迁移',content:novel.plan.content,scope:'unspecified',status:'idea',parentId:null,threads:[],chapterRefs:[],memoryRefs:[],deleted:false,updatedAt:novel.plan.updatedAt||'1970-01-01T00:00:00.000Z',actor:{kind:'migration'}};board.legacy=copy(novel.plan);}
   novel.planning=board;return board;
 }
 function cycle(nodes:{id:string}[],edges:[string,string][]) {

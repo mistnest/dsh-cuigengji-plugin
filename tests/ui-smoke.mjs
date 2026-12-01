@@ -1,3 +1,4 @@
+import {createHumanDispatcher} from '../src/modules/access/rpc/human-actions.ts';
 import {selectPlanningPage,selectedPlanningPage,showOrganization,clearCanvasSelection} from './helpers/navigation.mjs';
 // Real browser exercise of the shipped component against the production Store.
 import { chromium, expect } from '@playwright/test';
@@ -20,8 +21,11 @@ const novel = await store.dispatch('novel.create',{title:'浏览器测试小说'
 await store.dispatch('binding.set',{novelId:novel.id},actor);
 const chapter = await store.dispatch('chapter.create',{novelId:novel.id,title:'第一章',content:'门口有人敲门。'},actor);
 await store.dispatch('binding.set',{novelId:novel.id,chapterId:chapter.id,goal:'接续门外的相遇'},actor);
+const dispatchHuman=createHumanDispatcher({},{
+  dataRoot:directory,dispatch:store.dispatch.bind(store),workbenchView:store.workbenchView.bind(store),workData,transfer,
+});
 const rpcActions=[];
-  const output = await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{Workbench}from'./src/modules/author-ui/workbench/index.tsx';const rpc=async(action,args,sessionId)=>{const r=await fetch('/dispatch',{method:'POST',body:JSON.stringify({action,args,sessionId})});const value=await r.json();if(!r.ok)throw new Error(value.error);return value;};createRoot(document.getElementById('root')).render(<Workbench sessionId="ui-smoke" rpc={rpc}/>);`,resolveDir:root,loader:'tsx'},bundle:true,write:false,format:'iife',loader:{'.png':'dataurl'},define:{'process.env.NODE_ENV':'"development"'}});
+  const output = await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{Workbench}from'./src/modules/author-ui/workbench/index.tsx';const rpc=async(action,args,sessionId,signal)=>{const r=await fetch('/dispatch',{method:'POST',signal,body:JSON.stringify({action,args,sessionId})});const value=await r.json();if(!r.ok)throw new Error(value.error);return value;};createRoot(document.getElementById('root')).render(<Workbench sessionId="ui-smoke" rpc={rpc}/>);`,resolveDir:root,loader:'tsx'},bundle:true,write:false,format:'iife',loader:{'.png':'dataurl'},define:{'process.env.NODE_ENV':'"development"'}});
 const server = createServer(async(req,res)=>{
   try {
     if(req.url==='/bundle.js'){res.setHeader('content-type','text/javascript');res.end(output.outputFiles[0].contents);return;}
@@ -30,9 +34,9 @@ const server = createServer(async(req,res)=>{
       const {action,args,sessionId}=JSON.parse(body);
       rpcActions.push(action);
       res.setHeader('content-type','application/json');
-      const transferMethod={'transfer.catalog':'catalog','transfer.inspect':'inspect','transfer.preview':'preview','transfer.import':'import','transfer.exportPreview':'exportPreview','transfer.export':'export'}[action];
-      const value=action==='settings.get'?{dataRoot:directory}:transferMethod?await transfer[transferMethod](args,{sessionId}):action.startsWith('workspace.')?await workData[{'workspace.status':'status','workspace.export':'export','workspace.preview':'preview','workspace.import':'import'}[action]](args.backup):await store.dispatch(action,args,{kind:'human',sessionId});
-      res.end(JSON.stringify(value));return;
+      const reply=await dispatchHuman({action,args,sessionId},new AbortController().signal);
+      if(!reply.ok)throw Error(reply.error.message);
+      res.end(JSON.stringify(reply.value));return;
     }
     res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="zh"><meta charset="utf-8"><title>cuigengji UI smoke</title><style>html,body,#root{height:100%;margin:0}</style><body><div id="root"></div><script src="/bundle.js"></script></body></html>');
   }catch(e){res.statusCode=400;res.end(JSON.stringify({error:e.message}));}
@@ -218,7 +222,7 @@ try {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const box=await handle.boundingBox();
     await page.mouse.move(box.x+20,box.y+10);await page.mouse.down();await page.mouse.move(box.x+20+(title==='敲门'?-150:150),box.y+10+(title==='敲门'?-40:40),{steps:5});await page.mouse.up();
-    await expect(page.getByText('正在保存…',{exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'撤销布局',exact:true})).toBeEnabled();
     await clearCanvasSelection(page);await page.getByRole('button',{name:'适应视图',exact:true}).click();
     await page.locator('.planning-card').getByRole('button',{name:title,exact:true}).dblclick();
     await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
@@ -290,7 +294,7 @@ try {
   await page.getByRole('button',{name:'打开作品 '+novel.title,exact:true}).click();
   await page.getByRole('button',{name:'规划',exact:true}).click();
   await page.locator('.planning-card').filter({hasText:'邻居现身'}).getByRole('button',{name:'邻居现身',exact:true}).dblclick();
-  await page.locator('details.section-fold').filter({hasText:'情节关系'}).locator('summary').click();
+  await expect(page.getByRole('region',{name:'情节前后关系'})).toBeVisible();
   await page.getByRole('button',{name:'＋ 接着推进',exact:true}).click();
   await page.locator('.canvas-draft').getByLabel('情节标题',{exact:true}).fill('邀请邻居进屋');
   for(const width of [900,360]){
@@ -301,7 +305,7 @@ try {
   await page.locator('.canvas-draft').getByRole('button',{name:'创建',exact:true}).click();
   await page.locator('.planning-card').getByRole('button',{name:'邀请邻居进屋',exact:true}).dblclick();
   await expect(page.getByRole('heading',{name:'邀请邻居进屋',exact:true})).toBeVisible();
-  await page.locator('details.section-fold').filter({hasText:'情节关系'}).locator('summary').click();
+  await expect(page.getByRole('region',{name:'情节前后关系'})).toBeVisible();
   await expect(page.getByLabel('情节前后关系')).toContainText('邻居现身');
   await capture('planning-flow-detail');
   await page.getByLabel('情节前后关系').getByRole('button',{name:'邻居现身',exact:true}).click();

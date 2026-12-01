@@ -1,4 +1,9 @@
-import { mkdir, readFile, readdir, writeFile, appendFile } from 'node:fs/promises';
+import {physicalRoot} from '../../../platform/files/root-identity.ts';
+import {assertWritableHead,projectWriter} from '../../../platform/files/storage-head.ts';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {ObserverInbox} from '../../../platform/files/observer-inbox.ts';
+import {applyChatInput, activityRange, localDay, LIBRARY_DISCUSSION, type ChatInputFrame} from '../../workspace/activity/activity.ts';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -28,28 +33,99 @@ type LoadedBook = {
   chapters: ChapterRecords; settings: SettingRecords; planning: PlanningRecords;
   imageBodies?:Set<string>;
 };
-type View = { library: Library; baseline: Map<string, string>; books: Map<string, LoadedBook>; full: boolean; requests: Set<string>; activityYears: Set<string>; activityIndex: string[]; legacyActivity: boolean };
+type InboxCursors=Record<string,[number,number][]>;
+function segmentNumber(name:string){return Number(name.slice(37,49));}
+function alreadyArchived(cursors:InboxCursors|undefined,name:string){
+  const seq=segmentNumber(name);
+  return cursors?.[name.slice(0,36)]?.some(([first,last])=>first<=seq&&seq<=last)??false;
+}
+function acknowledgeSegment(cursors:InboxCursors,name:string){
+  const producer=name.slice(0,36),seq=segmentNumber(name);
+  const ranges=cursors[producer]??=[];
+  const index=ranges.findIndex(([,end])=>end>=seq-1);
+  if(index<0){ranges.push([seq,seq]);return;}
+  const range=ranges[index];
+  if(range[0]>seq+1){ranges.splice(index,0,[seq,seq]);return;}
+  range[0]=Math.min(range[0],seq);range[1]=Math.max(range[1],seq);
+  const next=ranges[index+1];
+  if(next&&range[1]+1>=next[0]){range[1]=Math.max(range[1],next[1]);ranges.splice(index+1,1);}
+}
+type View = { library: Library; baseline: Map<string, string>; books: Map<string, LoadedBook>; full: boolean; requests: Set<string>; activityYears: Set<string>; activityIndex: string[]; legacyActivity: boolean; inboxCursors?:InboxCursors };
 
 /** Partitioned project storage. Ordinary commands hydrate only their target
  * records; full reconstruction is reserved for portable export/import. */
 export class ProjectStore extends AtomicStore<Workspace> {
   readonly transaction: FileTransaction;
+  readonly activityInbox:ObserverInbox<ChatInputFrame>;
   private readonly views = new WeakMap<Workspace, View>();
   private cleaned = false;
   private readonly makeEmpty: () => Workspace;
   constructor(root: string, empty: () => Workspace, validate: (value: unknown) => asserts value is Workspace, options: { lockTimeoutMs?: number; allowCreate?: boolean } = {}) {
     super(root, empty, validate, options);
     this.makeEmpty = empty;
-    this.transaction = new FileTransaction(this.root);
+    this.activityInbox=new ObserverInbox(join(this.root,'runtime','activity-inbox'),false);
+    this.transaction = new FileTransaction(this.root,()=>this.allowCreate);
   }
+
+  private mounted?:{domain:string;uuid:string};
+  async locationKey(){return (await physicalRoot(this.root,this.allowCreate)).key;}
+  async checkLocation(){
+    if(!this.mounted)return;
+    const [identity,head]=await Promise.all([physicalRoot(this.root,false),assertWritableHead(this.root)]);
+    if(identity.key!==this.mounted.domain || head?.storeUUID!==this.mounted.uuid)
+      throw Object.assign(Error('此位置不是先前打开的作品库，请重新接入原库或显式切换'),{code:'LIBRARY_CHANGED'});
+  }
+
+  // Readiness owns the root lock when adopting a pre-head library.
+  async rememberLocation(){
+    const domain=await this.locationKey();
+    let head=await assertWritableHead(this.root);
+    if(!head || head.domain!==domain || head.minWriter<projectWriter){
+      const path='runtime/bindings.json';
+      await this.transaction.commit(new Map([[path,await this.readText(path)]]));
+      head=await assertWritableHead(this.root);
+    }
+    if(!head)throw Error('缺少作品库代次');
+    this.mounted={domain,uuid:head.storeUUID};this.allowCreate=false;
+    return head.storeUUID;
+  }
+  async adoptLocation(domain:string,uuid:string){
+    this.mounted??={domain,uuid};this.allowCreate=false;await this.checkLocation();
+  }
+  override async acquire(signal?:AbortSignal,timeoutMs=this.lockTimeoutMs){
+    const lock=await super.acquire(signal,timeoutMs);
+    try{await this.checkLocation();return lock;}catch(error){await lock();throw error;}
+  }
+
+  private readonly queryScope = new AsyncLocalStorage<{
+    get:(path:string)=>Promise<string>; entries?:Map<string,boolean>; installing:boolean
+  }>();
+
+  withPublishedView<T>(read: () => Promise<T>, projection=false): Promise<T> {
+    if (this.queryScope.getStore()) return read();
+    return this.transaction.readSnapshot((get,journal)=>this.queryScope.run({
+      get,installing:Boolean(journal),entries:journal && new Map(journal.entries.map(e=>[e.path,e.stage!==null]))
+    },read),path=>this.readText(path),true,projection);
+  }
+
+  async publishedNames(dir:string,names:string[]) {
+    const prefix=dir?dir+'/':'',merged=new Set(names);
+    for(const [path,exists] of this.queryScope.getStore()?.entries??[]){
+      if(!path.startsWith(prefix))continue;
+      const name=path.slice(prefix.length);if(name.includes('/'))continue;
+      if(exists)merged.add(name);else merged.delete(name);
+    }
+    return [...merged];
+  }
+  publishedText(path:string){return this.queryScope.getStore()?.get(path)??this.readText(path);}
 
   protected validateMigration(_state: Workspace) {}
   protected validateProject(_novel: Row) {}
   protected async readText(path: string) { return readFile(join(this.root, path), 'utf8'); }
   private async json(path: string, view?: View, optional = false): Promise<any> {
     try {
-      const text = await this.readText(path);
-      view?.baseline.set(path, text);
+      const text = await this.publishedText(path);
+      if(!this.queryScope.getStore())view?.baseline.set(path, text);
       return parseJsonFile(text, path);
     } catch (error) {
       if (errorCode(error) === 'ENOENT') { if (optional) return undefined; corrupt(`小说数据文件缺失：${path}`); }
@@ -93,7 +169,7 @@ export class ProjectStore extends AtomicStore<Workspace> {
   async restoreIndexCopy(confirm:boolean) {
     if (!confirm) throw Object.assign(new Error('请确认恢复作品索引'),{code:'INVALID_INPUT'});
     const release=await this.acquire();
-    try {
+    try {return await release.run(async()=>{
       await this.transaction.recover();
       const existing=await this.json('library.json',undefined,true);
       if (existing) this.checkLibrary(existing);
@@ -118,6 +194,7 @@ export class ProjectStore extends AtomicStore<Workspace> {
       if(existing) changes.set(`backups/before-index-restore-${randomUUID()}/library.json`,await this.readText('library.json'));
       await this.transaction.commit(changes);
       return {novels:Object.keys(state.novels).length};
+    });
     } finally { await release(); }
   }
 
@@ -131,6 +208,7 @@ export class ProjectStore extends AtomicStore<Workspace> {
     if (!library && !this.allowCreate && !await this.hasStoredSource()) {
       throw Object.assign(new Error('原作品库目录中找不到数据，请在设置中重新定位作品库'),{code:'DATA_ROOT_MISSING'});
     }
+    if(this.queryScope.getStore()?.installing && library)return;
     const projects = await this.occupiedDirectories();
     // A modern index is authoritative. If an extra project directory exists,
     // stop before falling back to a legacy snapshot that could hide newer
@@ -230,10 +308,11 @@ export class ProjectStore extends AtomicStore<Workspace> {
   private async begin(full = false, existing?: Library, unindexed = false): Promise<{ state: Workspace; view: View }> {
     const library = existing ?? await this.prepare();
     const view: View = { library, baseline: new Map(), books: new Map(), full, requests: new Set(), activityYears: new Set(), activityIndex: [], legacyActivity: false };
-    view.baseline.set('library.json', JSON.stringify(library));
+    if(!this.queryScope.getStore())view.baseline.set('library.json', JSON.stringify(library));
     const activityIndex = await this.json('activity/index.json', view, true);
     if (activityIndex && (activityIndex.format !== 'cuigengji-activity-index' || activityIndex.version !== 1 || !Array.isArray(activityIndex.years) || activityIndex.years.some((year:unknown)=>typeof year !== 'string' || !/^[0-9]{4}$/.test(year)))) corrupt('写作记录索引无效');
     view.activityIndex = activityIndex?.years || [];
+    view.inboxCursors = activityIndex?.inboxCursors;
     const storedActivity = activityIndex ? undefined : await this.json('activity.json', view, true);
     view.legacyActivity = !activityIndex;
     const activity = normalizeActivity(storedActivity ?? (library.metadata as Row).activity);
@@ -268,31 +347,23 @@ export class ProjectStore extends AtomicStore<Workspace> {
     };
     const loaded: LoadedBook = {
       id, project, loaded: new Set(),
-      chapters: new ChapterRecords(files), settings: new SettingRecords(files),
+      chapters: new ChapterRecords(files), settings: new SettingRecords(files, Boolean(this.queryScope.getStore())),
       planning: new PlanningRecords(files, project.sections.includes('planning')),
     };
     state.novels[id] = novel; view.books.set(id, loaded); return loaded;
   }
 
   async preserveLegacyPlan(novelId: string, novel: Row) {
-    const file = join(this.root, 'before-planning-' + digest(novelId) + '.json');
-    try {
-      await writeFile(file, JSON.stringify({format: 'cuigengji', schemaVersion: 1, novel}), {flag: 'wx', mode: 0o600});
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST') throw error;
+    const path='before-planning-'+digest(novelId)+'.json';
+    if(!await exists(join(this.root,path))){
+      await this.transaction.commit(new Map([[path,JSON.stringify({format:'cuigengji',schemaVersion:1,novel})]]));
     }
   }
 
-  async appendSessionAudit(sessionId: string | undefined, value: Row) {
-    const release = await this.acquire();
-    try {
-      await this.transaction.recover();
-      const dir = join(this.root, 'audit');
-      await mkdir(dir, {recursive: true, mode: 0o700});
-      await appendFile(join(dir, digest(sessionId || 'human') + '.jsonl'), JSON.stringify({time: new Date().toISOString(), ...value}) + '\n', {mode: 0o600});
-    } finally {
-      await release();
-    }
+  async sessionAudit(sessionId:string|undefined,value:Row):Promise<FileChanges> {
+    const path='audit/'+digest(sessionId||'human')+'.jsonl';
+    const previous=await this.readText(path).catch(error=>{if(errorCode(error)!=='ENOENT')throw error;return '';});
+    return new Map([[path,previous+JSON.stringify({time:new Date().toISOString(),...value})+'\n']]);
   }
 
   hasGeneratedSettingHistory(state: Workspace) {
@@ -308,8 +379,8 @@ export class ProjectStore extends AtomicStore<Workspace> {
     if (book.loaded.has('creativeMemory')) return;
     const path = bookPath(book.id, view.library.directories) + '/' + creativeMemoryFile;
     try {
-      const content = await this.readText(path);
-      view.baseline.set(path, content);
+      const content = await this.publishedText(path);
+      if(!this.queryScope.getStore())view.baseline.set(path, content);
       novel.creativeMemory = content.replace(/^\uFEFF/, '');
     } catch (error) {
       if (errorCode(error) !== 'ENOENT') throw error;
@@ -351,7 +422,8 @@ export class ProjectStore extends AtomicStore<Workspace> {
   protected async loadPresetForRead(state: Workspace, novelId: string, sessionId?: string): Promise<{
     snapshot?: PresetSnapshot; preset?: Row; capturePath?: string;
   }> {
-    const view = this.views.get(state)!;
+    const view = this.views.get(state);
+    if (!view) return { preset: state.novels[novelId]?.preset };
     const base = bookPath(novelId, view.library.directories);
     const capturePath = sessionId ? `${base}/runtime/presets/${digest(sessionId)}.json` : undefined;
     const snapshot: PresetSnapshot | undefined = capturePath ? await this.json(capturePath, undefined, true) : undefined;
@@ -395,7 +467,7 @@ export class ProjectStore extends AtomicStore<Workspace> {
 
   private async requestFiles() {
     const files = await readdir(join(this.root, 'runtime', 'requests')).catch(error => { if (errorCode(error) === 'ENOENT') return []; throw error; });
-    return files.filter(file => /^[a-f0-9]{64}\.json$/.test(file));
+    return (await this.publishedNames('runtime/requests',files)).filter(file => /^[a-f0-9]{64}\.json$/.test(file));
   }
 
   private async loadRequests(state: Workspace, view: View) {
@@ -446,7 +518,7 @@ export class ProjectStore extends AtomicStore<Workspace> {
     }
     for(const [year,data] of groups)files.set('activity/'+year+'.json',JSON.stringify(data));
     const years=[...new Set([...view.activityIndex,...groups.keys()])].sort();
-    files.set('activity/index.json',JSON.stringify({format:'cuigengji-activity-index',version:1,years}));
+    files.set('activity/index.json',JSON.stringify({format:'cuigengji-activity-index',version:1,years,...(view.inboxCursors?{inboxCursors:view.inboxCursors}:{})}));
     const legacy=view.baseline.get('activity.json');
     if(view.legacyActivity && legacy !== undefined) {
       files.set('backups/before-writing-records-'+digest(legacy).slice(0,16)+'/activity.json',legacy);
@@ -471,13 +543,98 @@ export class ProjectStore extends AtomicStore<Workspace> {
     return {files:changes.size};
   }
 
-  private async publishedIndex() {
-    if(await exists(join(this.root,'transaction.pending.json')))throw Object.assign(new Error('作品库有未完成事务，请在 DSH 中完成恢复后再查询'),{code:'READ_ONLY_RECOVERY_REQUIRED'});
+  async routeChatInput(sessionKey:string,inWorkspace:boolean) {
+    await this.checkLocation();
+    return this.transaction.readSnapshot(async get=>{
+      const library=parseJsonFile(await get('library.json'),'library.json');this.checkLibrary(library);
+      if(!inWorkspace&&!((library.metadata as Row).guidance?.[sessionKey]??true))return null;
+      const bindings=parseJsonFile(await get('runtime/bindings.json'),'runtime/bindings.json');
+      if(!isRecord(bindings))return corrupt('会话绑定无效');
+      const binding=bindings[sessionKey],target=binding?.activeNovelId||binding?.novelId;
+      const novel=library.novels[target];
+      return novel&&!novel.archived?{novelId:novel.id,title:novel.title}:{novelId:LIBRARY_DISCUSSION,title:'作品库讨论'};
+    },path=>this.readText(path),false,true);
+  }
+
+  async overlayChatInputs(state:Workspace, names:string[], receipt?:(key:string)=>Promise<unknown>, range?:{from:string;to:string}, cursors=this.views.get(state)?.inboxCursors) {
+    for(const name of names){
+      if(alreadyArchived(cursors,name))continue;
+      const segment=await this.activityInbox.read(name);
+      if(!segment)continue;
+      for(const frame of segment.frames){
+        if(range&&(frame.day<range.from||frame.day>range.to))continue;
+        if(!Object.hasOwn(state.requests,frame.key)&&receipt){
+          const previous=await receipt(frame.key);
+          if(previous)state.requests[frame.key]=previous;
+        }
+        applyChatInput(state,frame);
+      }
+    }
+  }
+
+  async compactChatInputs() {
+    await this.activityInbox.recoverPrefixes();
+    if(!(await this.activityInbox.list()).length)return;
+    await this.withLock(async()=>{
+      const names=(await this.activityInbox.list()).slice(0,64);
+      if(!names.length)return;
+      const read=await this.openRecords(false), state=read.state,view=this.views.get(state)!;
+      const cursors=structuredClone(view.inboxCursors??{});
+      for(const name of names){
+        if(alreadyArchived(cursors,name))continue;
+        const segment=await this.activityInbox.read(name);
+        if(!segment)continue;
+        for(const frame of segment.frames){
+          const year=frame.day.slice(0,4);
+          if(read.activityYears.includes(year))await read.activity([year]);
+          if(!Object.hasOwn(state.requests,frame.key))await read.receipt(frame.key);
+          applyChatInput(state,frame);
+        }
+        acknowledgeSegment(cursors,name);
+      }
+      view.inboxCursors=cursors;
+      await this.save(state);
+      for(const name of names)await this.activityInbox.retire(name);
+    });
+  }
+
+  async readActivity(action:string,args:Row) {
+    const today=localDay(),range=action==='activity.today'?{from:today,to:today}:activityRange(args);
+    return this.transaction.observeActivity(async get=>{
+      const json=async(path:string,optional=false)=>{
+        try{return parseJsonFile(await get(path),path);}catch(error){if(optional&&errorCode(error)==='ENOENT')return undefined;throw error;}
+      };
+      const library=await json('library.json',true);
+      if(!library)return undefined;
+      this.checkLibrary(library);
+      if(library.storageVersion!==5)return undefined;
+      const state={schemaVersion:1,novels:structuredClone(library.novels),requests:{},bindings:{}} as Workspace;
+      const index=await json('activity/index.json',true);
+      if(index&&(index.format!=='cuigengji-activity-index'||index.version!==1||!Array.isArray(index.years)))return corrupt('写作记录索引无效');
+      state.activity=index?emptyActivity():normalizeActivity(await json('activity.json',true)??(library.metadata as Row).activity);
+      for(const year of index?.years||[]){
+        if(!/^\d{4}$/.test(year))return corrupt('年度索引无效');
+        if(year<range.from.slice(0,4)||year>range.to.slice(0,4))continue;
+        const data=await json('activity/'+year+'.json');
+        if(data?.format!=='cuigengji-activity'||data.version!==1||!isRecord(data.daily)||Object.keys(data.daily).some(d=>!d.startsWith(year+'-')))return corrupt('年度写作记录无效');
+        Object.assign(state.activity.daily,normalizeActivity(data).daily);
+      }
+      for(const [id,novel] of Object.entries(state.novels))if(!novel.archived&&(!args.novelId||id===args.novelId)){
+        const base=bookPath(id,library.directories);
+        await new ChapterRecords({version:5,read:(path,optional)=>json(base+'/'+path,optional)}).readIndex(novel);
+      }
+      await this.overlayChatInputs(state,await this.activityInbox.list(),key=>json('runtime/requests/'+fileId(key)+'.json',true),range,index?.inboxCursors);
+      return state;
+    },path=>this.readText(path));
+  }
+
+  private async publishedIndex(checkDirectories=true) {
+    const pending = await this.json('transaction.pending.json', undefined, true);
+    if(pending !== undefined && !pending?.stamp)throw Object.assign(new Error('作品库有未完成事务，请在 DSH 中完成恢复后再查询'),{code:'READ_ONLY_RECOVERY_REQUIRED'});
     const library=await this.json('library.json',undefined,true);
     if(!library)throw Object.assign(new Error('作品库尚未准备好，请在 DSH 中完成初始化'),{code:'READ_ONLY_NOT_READY'});
-    this.checkLibrary(library);await this.checkIndexSource(library);
+    this.checkLibrary(library);if(checkDirectories)await this.checkIndexSource(library);
     if(library.storageVersion!==5)throw Object.assign(new Error('请先在 DSH 中完成作品库升级；外部查询不会自动迁移作品'),{code:'READ_ONLY_UPGRADE_REQUIRED'});
-    this.allowCreate=false;
     return library;
   }
 
@@ -485,7 +642,7 @@ export class ProjectStore extends AtomicStore<Workspace> {
     return (await this.begin(false, await this.publishedIndex())).state;
   }
 
-  /** Fast locked narrow reader for high-frequency session binding/guidance/preset checks.
+  /** Narrow reader inside a validated snapshot or an admission transaction.
    * Falls back (`hit: false`) if the library is uninitialized or below storageVersion 5. */
   async readNarrowSessionState<R>(
     sessionId: string,
@@ -495,63 +652,55 @@ export class ProjectStore extends AtomicStore<Workspace> {
       bindings: Row;
       novel?: Row;
       loadSnapshot?: (novelId: string, sid?: string) => Promise<{ snapshot?: PresetSnapshot; preset?: Row; capturePath?: string }>;
-      saveSnapshot?: (path: string, value: unknown) => Promise<void>;
     }) => Promise<R> | R,
   ): Promise<{ hit: true; value: R } | { hit: false }> {
-    return this.withLock(async () => {
-      await this.transaction.recover();
-      if (!this.cleaned) { await this.transaction.cleanOrphans(); this.cleaned = true; }
-      const library = await this.json('library.json', undefined, true);
-      if (library === undefined || !isRecord(library) || library.storageVersion !== 5) return { hit: false };
-      this.checkLibrary(library);
-      if (library.storageVersion !== 5) return { hit: false };
-      await this.checkIndexSource(library);
-      this.allowCreate = false;
-      const bindings = await this.json('runtime/bindings.json');
-      if (!isRecord(bindings)) corrupt('会话绑定数据无效');
-      if (!includePromptBook) {
-        return { hit: true, value: await run({ library, bindings }) };
+    const library = await this.json('library.json', undefined, true);
+    if (library === undefined || !isRecord(library) || library.storageVersion !== 5) return { hit: false };
+    this.checkLibrary(library);
+    if (library.storageVersion !== 5) return { hit: false };
+    const bindings = await this.json('runtime/bindings.json');
+    if (!isRecord(bindings)) corrupt('会话绑定数据无效');
+    if (!includePromptBook) {
+      return { hit: true, value: await run({ library, bindings }) };
+    }
+    const key = digest(sessionId);
+    const guidanceEnabled = (library.metadata as Row)?.guidance?.[key] ?? true;
+    const rawBinding = bindings[key];
+    const targetId = rawBinding?.activeNovelId || rawBinding?.novelId;
+    if (!guidanceEnabled || !rawBinding || !targetId || !own(library.novels, targetId) || library.novels[targetId].archived) {
+      return { hit: true, value: await run({ library, bindings }) };
+    }
+    const base = bookPath(targetId, library.directories);
+    const project: Project = await this.json(`${base}/project.json`);
+    if (!isRecord(project?.novel) || project.novel.id !== targetId || !Array.isArray(project.sections) || !isRecord(project.preview)) corrupt('作品信息无效');
+    const novel: Row = { ...structuredClone(project.novel), chapters: {}, nodes: {}, edges: {} };
+    const hasCreativeMemory = project.sections.includes('creativeMemory') || await this.publishedText(base+'/'+creativeMemoryFile).then(()=>true,error=>{if(errorCode(error)==='ENOENT')return false;throw error;});
+    if (hasCreativeMemory) {
+      novel.creativeMemory = '';
+      return { hit: true, value: await run({ library, bindings, novel }) };
+    }
+    if (project.sections.includes('variables')) {
+      novel.variables = await this.json(`${base}/${sectionPaths.variables}`);
+      if (novel.variables?.enabled && rawBinding.chapterId) {
+        const files: BookRecordSource = {
+          version: library.storageVersion,
+          read: (path, optional) => this.json(`${base}/${path}`, undefined, optional),
+        };
+        await new ChapterRecords(files).readIndex(novel);
       }
-      const key = digest(sessionId);
-      const guidanceEnabled = (library.metadata as Row)?.guidance?.[key] ?? true;
-      const rawBinding = bindings[key];
-      const targetId = rawBinding?.activeNovelId || rawBinding?.novelId;
-      if (!guidanceEnabled || !rawBinding || !targetId || !own(library.novels, targetId) || library.novels[targetId].archived) {
-        return { hit: true, value: await run({ library, bindings }) };
+    }
+    const loadSnapshot = async (_novelId: string, sid?: string) => {
+      const capturePath = sid ? `${base}/runtime/presets/${digest(sid)}.json` : undefined;
+      const snapshot: PresetSnapshot | undefined = capturePath ? await this.json(capturePath, undefined, true) : undefined;
+      if (snapshot !== undefined) {
+        if (!isRecord(snapshot) || typeof snapshot.enabled !== 'boolean' || typeof snapshot.name !== 'string' ||
+            !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || typeof snapshot.content !== 'string') corrupt('会话预设快照无效');
+        return { snapshot };
       }
-      const base = bookPath(targetId, library.directories);
-      const project: Project = await this.json(`${base}/project.json`);
-      if (!isRecord(project?.novel) || project.novel.id !== targetId || !Array.isArray(project.sections) || !isRecord(project.preview)) corrupt('作品信息无效');
-      const novel: Row = { ...structuredClone(project.novel), chapters: {}, nodes: {}, edges: {} };
-      const hasCreativeMemory = project.sections.includes('creativeMemory') || await exists(join(this.root, base, creativeMemoryFile));
-      if (hasCreativeMemory) {
-        novel.creativeMemory = '';
-        return { hit: true, value: await run({ library, bindings, novel }) };
-      }
-      if (project.sections.includes('variables')) {
-        novel.variables = await this.json(`${base}/${sectionPaths.variables}`);
-        if (novel.variables?.enabled && rawBinding.chapterId) {
-          const files: BookRecordSource = {
-            version: library.storageVersion,
-            read: (path, optional) => this.json(`${base}/${path}`, undefined, optional),
-          };
-          await new ChapterRecords(files).readIndex(novel);
-        }
-      }
-      const loadSnapshot = async (_novelId: string, sid?: string) => {
-        const capturePath = sid ? `${base}/runtime/presets/${digest(sid)}.json` : undefined;
-        const snapshot: PresetSnapshot | undefined = capturePath ? await this.json(capturePath, undefined, true) : undefined;
-        if (snapshot !== undefined) {
-          if (!isRecord(snapshot) || typeof snapshot.enabled !== 'boolean' || typeof snapshot.name !== 'string' ||
-              !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || typeof snapshot.content !== 'string') corrupt('会话预设快照无效');
-          return { snapshot };
-        }
-        const preset = project.sections.includes('preset') ? await this.json(`${base}/${sectionPaths.preset}`) : undefined;
-        return { preset, capturePath };
-      };
-      const saveSnapshot = (path: string, value: unknown) => this.transaction.commit(new Map([[path, JSON.stringify(value)]]));
-      return { hit: true, value: await run({ library, bindings, novel, loadSnapshot, saveSnapshot }) };
-    });
+      const preset = project.sections.includes('preset') ? await this.json(`${base}/${sectionPaths.preset}`) : undefined;
+      return { preset, capturePath };
+    };
+    return { hit: true, value: await run({ library, bindings, novel, loadSnapshot }) };
   }
 
   /** Read-only directory statistics, including before an older library has been migrated. */
@@ -576,7 +725,8 @@ export class ProjectStore extends AtomicStore<Workspace> {
 
   /** Author transfer picker. Load only the records needed to display selectable content. */
   async readTransferIndex() {
-    const records = await this.openRecords(false);
+    if(await this.storedVersion()!==5)return this.readStoredWorkspace();
+    const records = await this.openRecords(true);
     for (const id of Object.keys(records.state.novels)) {
       const book = await records.book(id);
       await book.chapterIndex();
@@ -602,8 +752,8 @@ export class ProjectStore extends AtomicStore<Workspace> {
     return workspaceSummary(records.state, (await this.requestFiles()).length);
   }
 
-  protected async openRecords(readOnly: boolean): Promise<WorkspaceRecordReader> {
-    const {state, view} = await this.begin(false, readOnly ? await this.publishedIndex() : undefined);
+  protected async openRecords(readOnly: boolean, checkDirectories=true): Promise<WorkspaceRecordReader> {
+    const {state, view} = await this.begin(false, readOnly ? await this.publishedIndex(checkDirectories) : undefined);
     return {
       state,
       activityYears: view.activityIndex,

@@ -42,6 +42,6 @@ export const settingOperations = [
 ];
 
 export const tavernOperations = defineOperations('tavern', [
-  write('tavern.preview'),
+  read('tavern.preview'),
   write('tavern.import'),
 ]);

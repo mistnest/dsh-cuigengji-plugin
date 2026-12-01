@@ -3,7 +3,6 @@ import {useDetailTrail} from '../../shared/detail-page.tsx';
 import {useWorkspacePreference,useWorkspaceResource,type FeatureServices} from '../../shared/workspace-state.ts';
 import {useDialog} from '../../dialog.tsx';
 import {newDecoration} from './Decorations.tsx';
-import {readPlanningSnapshot,readDecorations} from './data.ts';
 import type {NodeIndex,PlanningNode,PlanningEdge,PlanningGroup,Decoration,Point,Operation,Transaction} from '../../../../workspace/planning/types.ts';
 import type {PageIndex} from './Pages.tsx';
 import type {CanvasCreation,CanvasDraftValue} from './CanvasDraft.tsx';
@@ -17,7 +16,7 @@ export function usePlanningWorkspace({call,novelId,tick,run,busy}:FeatureService
  const {ask,confirm}=useDialog();
  const [pageId,setPageId]=useWorkspacePreference(`${novelId}:planning-page`,'');
  const [decoration,setDecoration]=useState<Decoration|null>(null);
- const resource=useWorkspaceResource<[Snapshot,PlanningGroup[],PageIndex[],Decoration[],string]>(()=>Promise.all([readPlanningSnapshot(call,novelId,{pageId:pageId||null}),call('planning.groups',{novelId,pageId:pageId||null}),call('planning.pages',{novelId}),readDecorations(call,novelId,pageId||null)]).then(([snapshot,groups,pages,decorations])=>[snapshot,groups,pages,decorations,pageId]),[call,novelId,tick,poll,pageId],[call,novelId,pageId]);
+ const resource=useWorkspaceResource<[Snapshot,PlanningGroup[],PageIndex[],Decoration[],string]>(signal=>call('workbench.view',{view:'planning',novelId,pageId},signal),[call,novelId,tick,poll,pageId],[call,novelId,pageId]);
  useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)setPoll(n=>n+1);},4000);return()=>clearInterval(timer);},[]);
  const pageReady=resource.value?.[4]===pageId;
  const snapshot=pageReady?resource.value?.[0]:null;

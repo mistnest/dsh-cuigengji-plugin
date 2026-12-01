@@ -6,17 +6,18 @@ import {digest, errorCode} from '../transactions/file-transaction.ts';
 export interface ArchiveFile {path: string; content: string; sha256: string}
 export const allowedArchivePath = (path: string) => path==='activity.json'||/^audit\/[a-f0-9]{64}\.jsonl$/.test(path)||/^before-planning-[a-f0-9]{64}\.json$/.test(path);
 
-export async function readArchiveFiles(root: string, activityContent: string): Promise<ArchiveFile[]> {
+export async function readArchiveFiles(root: string, activityContent: string, view?:{publishedNames(dir:string,names:string[]):Promise<string[]>;publishedText(path:string):Promise<string>}): Promise<ArchiveFile[]> {
   const result = [{path: 'activity.json', content: activityContent, sha256: digest(activityContent)}];
   for (const dir of ['', 'audit']) {
     const entries = await readdir(join(root, dir), {withFileTypes: true}).catch(error => {
       if (errorCode(error) === 'ENOENT') return [];
       throw error;
     });
-    for (const entry of entries) {
-      const path = dir ? dir + '/' + entry.name : entry.name;
-      if (!entry.isFile() || !allowedArchivePath(path) || path === 'activity.json') continue;
-      const content = await readFile(join(root, path), 'utf8');
+    const names=entries.filter(entry=>entry.isFile()).map(entry=>entry.name);
+    for (const name of view?await view.publishedNames(dir,names):names) {
+      const path = dir ? dir + '/' + name : name;
+      if ( !allowedArchivePath(path) || path === 'activity.json') continue;
+      const content = await (view?.publishedText(path)??readFile(join(root, path), 'utf8'));
       result.push({path, content, sha256: digest(content)});
     }
   }

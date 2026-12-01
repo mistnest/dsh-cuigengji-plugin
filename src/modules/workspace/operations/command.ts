@@ -19,14 +19,7 @@ interface CommandHost<Result> {
   execute(state: Workspace, action: string, args: Row, actor: Row): Result | Promise<Result>;
 }
 
-/** The work, author restrictions and accounting for one locked transaction. */
-export function workspaceCommand<Result>(
-  host: CommandHost<Result>,
-  action: string,
-  args: Row,
-  actor: Row,
-  beforeExecute?: (state: Workspace) => void,
-) {
+export function validateWorkspaceOperation(action:string,args:Row,actor:Row) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('INVALID_INPUT', '参数必须是对象');
   if (action === 'chapter.replace' && actor.kind !== 'human')
     fail('HUMAN_REQUIRED', '批量替换由作者在查找面板确认');
@@ -36,6 +29,17 @@ export function workspaceCommand<Result>(
     fail('HUMAN_REQUIRED', '整部作品的回收、恢复与永久删除需要作者操作');
   if (action.startsWith('collaboration.') || action === 'binding.inherit')
     fail('FEATURE_RETIRED', '实验性多agent协作已撤出；请使用 DSH 原生子 Agent 和普通作品工具');
+}
+
+/** The work, author restrictions and accounting for one locked transaction. */
+export function workspaceCommand<Result>(
+  host: CommandHost<Result>,
+  action: string,
+  args: Row,
+  actor: Row,
+  beforeExecute?: (state: Workspace) => void,
+) {
+  validateWorkspaceOperation(action,args,actor);
   return {
     load: () => host.loadForAction(action, args, actor),
     guard: beforeExecute,

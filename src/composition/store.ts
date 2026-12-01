@@ -1,10 +1,16 @@
+import {exists} from '../modules/library/upgrade/backup.ts';
+import {readPlanningSnapshot,readDecorations} from '../modules/workspace/planning/overview.ts';
+import {checkOccupancy,stageRun,retireRun,type RunIntent} from '../modules/library/transactions/run-occupancy.ts';
+import {isReadAction} from '../modules/access/catalog/actions.ts';
+import {digest as sessionHash,type FileChanges} from '../modules/library/transactions/file-transaction.ts';
+const needsCapture = Symbol('capture missing session preset');
 import { loadActionRecords } from '../modules/workspace/operations/read.ts';
 import type { Row, Workspace } from '../modules/workspace/operations/record-reader.ts';
 import { runWorkspaceTransaction } from '../modules/library/transactions/workspace-transaction.ts';
 import { ProjectStore } from '../modules/library/records/project-store.ts';
 import { importNovel, validateMigration } from '../modules/workspace/novels/import.ts';
 import { executeOperation } from '../modules/workspace/operations/execute.ts';
-import { workspaceCommand } from '../modules/workspace/operations/command.ts';
+import { validateWorkspaceOperation,workspaceCommand } from '../modules/workspace/operations/command.ts';
 import { fail } from '../modules/workspace/operations/records.ts';
 import { readSessionPreset } from '../modules/workspace/presets/session.ts';
 import { bindingAction } from '../modules/workspace/novels/session/actions.ts';
@@ -38,7 +44,7 @@ export class Store extends ProjectStore {
   }
 
   withQuerySnapshot<Result>(action: string, args: Row, read: (state: Workspace) => Promise<Result>) {
-    return this.withLock(async () => read(await this.loadForQuery(action, args)));
+    return this.withPublishedView(() => this.loadForQuery(action,args)).then(read);
   }
 
   openSibling(root: string) {
@@ -63,13 +69,12 @@ export class Store extends ProjectStore {
       onBinding?.(fallback);
       return fallback;
     }
-    const narrow = await this.readNarrowSessionState(sessionId, false, ({ library, bindings }) => {
+    const narrow = await this.withPublishedView(() => this.readNarrowSessionState(sessionId, false, ({ library, bindings }) => {
       const state = { ...library.metadata, schemaVersion: 1, novels: library.novels, bindings, requests: {} } as Workspace;
       const binding = bindingAction(state, 'binding.get', {}, { kind: 'agent', sessionId }) as Row | null;
-      onBinding?.(binding);
       return binding;
-    });
-    if (narrow.hit) return narrow.value;
+    }));
+    if (narrow.hit) {onBinding?.(narrow.value);return narrow.value;}
     const fallback = await this.dispatch('binding.get', {}, { kind: 'agent', sessionId });
     onBinding?.(fallback);
     return fallback;
@@ -79,78 +84,147 @@ export class Store extends ProjectStore {
     sessionId: string,
     onBinding?: (binding: Row | null) => void,
   ): Promise<{ binding: Row | null; guidanceEnabled: boolean; preset: Row | null }> {
-    const actor = { kind: 'agent', sessionId };
-    if (typeof sessionId !== 'string' || !sessionId.trim()) {
-      const binding = await this.dispatch('binding.get', {}, actor);
-      onBinding?.(binding);
-      const guidance = await this.dispatch('guidance.get', {}, actor);
-      if (!guidance?.enabled) return { binding, guidanceEnabled: false, preset: null };
-      const preset = binding ? await this.dispatch('preset.read', {}, actor) : null;
-      return { binding, guidanceEnabled: true, preset };
-    }
-    const narrow = await this.readNarrowSessionState(
-      sessionId,
-      true,
-      async ({ library, bindings, novel, loadSnapshot, saveSnapshot }) => {
-        const state = { ...library.metadata, schemaVersion: 1, novels: library.novels, bindings, requests: {} } as Workspace;
-        const binding = bindingAction(state, 'binding.get', {}, actor) as Row | null;
-        onBinding?.(binding);
-        const guidance = bindingAction(state, 'guidance.get', {}, actor) as { enabled: boolean };
-        if (!guidance?.enabled || !binding || !novel) {
-          return { binding, guidanceEnabled: Boolean(guidance?.enabled), preset: null };
-        }
-        const preset = (await presetAction(novel, 'preset.read', {}, actor, binding, (targetNovel, input, reader, chapterId) =>
-          readSessionPreset(targetNovel, input, reader, chapterId, {
-            loadSnapshot: loadSnapshot!,
-            saveSnapshot: saveSnapshot!,
-          }),
-        )) as Row;
-        return { binding, guidanceEnabled: true, preset };
-      },
-    );
-    if (narrow.hit) return narrow.value;
-    const binding = await this.dispatch('binding.get', {}, actor);
-    onBinding?.(binding);
-    const guidance = await this.dispatch('guidance.get', {}, actor);
-    if (!guidance?.enabled) return { binding, guidanceEnabled: false, preset: null };
-    const preset = binding ? await this.dispatch('preset.read', {}, actor) : null;
-    return { binding, guidanceEnabled: true, preset };
+    const state = await this.captureIfAbsent(changes => this.promptState(sessionId, changes));
+    onBinding?.(state.binding);
+    return state;
   }
 
-  async dispatch(
-    action: string,
-    args: Row = {},
-    actor: Row = {},
-    beforeExecute?: (state: Workspace) => void,
-  ) {
-    if (
-      !beforeExecute &&
-      args &&
-      typeof args === 'object' &&
-      !Array.isArray(args) &&
-      args.requestId === undefined &&
-      (action === 'binding.get' || action === 'guidance.get')
-    ) {
-      const sid = action === 'binding.get' ? actor.sessionId || args.sessionId : actor.sessionId;
-      if (typeof sid === 'string' && sid.trim()) {
-        const narrow = await this.readNarrowSessionState(sid, false, ({ library, bindings }) => {
-          const state = { ...library.metadata, schemaVersion: 1, novels: library.novels, bindings, requests: {} } as Workspace;
-          return structuredClone(bindingAction(state, action, args, actor));
-        });
-        if (narrow.hit) return narrow.value;
+  private async captureIfAbsent<T>(read:(changes?:FileChanges)=>Promise<T>):Promise<T> {
+    try {return await this.withPublishedView(() => read(),true);}
+    catch(error){if(error !== needsCapture) throw error;}
+    return this.withLock(async()=>{
+      await this.transaction.recover();
+      const changes:FileChanges = new Map();
+      const value = await read(changes);
+      await this.transaction.commit(changes);
+      return value;
+    });
+  }
+
+  private async promptState(sessionId: string, changes?:FileChanges,requireReady=false) {
+    const actor = {kind:'agent',sessionId};
+    const narrow = await this.readNarrowSessionState(sessionId,true,async ({library,bindings,novel,loadSnapshot})=>{
+      const state = {...library.metadata,schemaVersion:1,novels:library.novels,bindings,requests:{}} as Workspace;
+      const binding = bindingAction(state,'binding.get',{},actor) as Row|null;
+      const guidanceEnabled = (bindingAction(state,'guidance.get',{},actor) as {enabled:boolean}).enabled;
+      const preset = guidanceEnabled && binding && novel ? await presetAction(novel,'preset.read',{},actor,binding,
+        (book,args,reader,chapter)=>readSessionPreset(book,args,reader,chapter,{loadSnapshot:loadSnapshot!,
+          saveSnapshot:async(path,value)=>{if(!changes) throw needsCapture;changes.set(path,JSON.stringify(value));}})) as Row : null;
+      return {binding,guidanceEnabled,preset};
+    });
+    if(narrow.hit)return narrow.value;
+    if(requireReady)fail('UPGRADE_REQUIRED','作品库尚未就绪，请先完成维护检查');
+    const state=await this.readStoredWorkspace();
+    const binding=bindingAction(state,'binding.get',{},actor) as Row|null;
+    const guidanceEnabled=(bindingAction(state,'guidance.get',{},actor) as {enabled:boolean}).enabled;
+    return {binding,guidanceEnabled,preset:binding && guidanceEnabled ? await this.execute(state,'preset.read',{},actor,changes) as Row : null};
+  }
+
+  async dispatch(action:string,args:Row={},actor:Row={},beforeExecute?:(state:Workspace)=>void) {
+    if(action==='workbench.view' && actor.kind==='human')return this.workbenchView(args,actor);
+    return isReadAction(action)
+      ? this.dispatchQuery(action,args,actor,beforeExecute)
+      : this.dispatchCommand(action,args,actor,beforeExecute);
+  }
+
+  async dispatchQuery(action:string,args:Row={},actor:Row={},guard?:(state:Workspace)=>void) {
+    if(!isReadAction(action))fail('INVALID_INPUT','查询只接受读取操作');
+    // Validate the common actor and argument contract before opening records.
+    validateWorkspaceOperation(action,args,actor);
+    if(action==='activity.today'||action==='activity.stats'){
+      const state=await this.readActivity(action,args);
+      if(state){guard?.(state);return this.execute(state,action,args,actor);}
+    }
+    const query=async(changes?:FileChanges)=>{
+      // A query has no receipt. Never short-circuit record loading on a caller's requestId.
+      const {requestId:ignored,...selection}=args;
+      const state=await this.storedVersion()===5
+        ? await loadActionRecords(await this.openRecords(true,false),action,selection,actor)
+        : await this.readStoredWorkspace();
+      guard?.(state);
+      return this.execute(state,action,args,actor,changes);
+    };
+    return action==='preset.read' && actor.kind==='agent' ? this.captureIfAbsent(query) : this.withPublishedView(query);
+  }
+
+  workbenchView(args:Row,actor:Row,signal?:AbortSignal) {
+    return this.withPublishedView(async()=>{
+      const query=(action:string,extra:Row={})=>{
+        signal?.throwIfAborted();
+        return this.dispatchQuery(action,{novelId:args.novelId,...extra},actor);
+      };
+      if(args.view==='library')return Promise.all([query('novel.list',{includeArchived:true}),query('binding.get'),query('guidance.get')]);
+      if(args.view==='references')return Promise.all([query('chapter.list'),query('graph.list')]);
+      if(args.view==='chapters')return Promise.all([query('chapter.list',{includeDeleted:true}),query('volume.list')]);
+      if(args.view==='settings')return Promise.all([query('graph.list'),query('edge.list'),query('graph.groups')]);
+      if(args.view==='planning'){
+        const pageId=args.pageId||null;
+        const [board,groups,index,decorations]=await Promise.all([
+          readPlanningSnapshot(query,args.novelId,{pageId}),query('planning.groups',{pageId}),
+          query('planning.pages'),readDecorations(query,args.novelId,pageId)
+        ]);
+        return [board,groups,index,decorations,args.pageId||''];
       }
-    }
-    return runWorkspaceTransaction(this, workspaceCommand(this, action, args, actor, beforeExecute));
+      fail('INVALID_INPUT','未知工作台视图');
+    });
   }
 
-  execute(state: Workspace, action: string, args: Row, actor: Row): any {
+  async admitRun(run:RunIntent,target?:string,timeoutMs?:number){
+    if(run.root!==this.root)fail('LIBRARY_CHANGED','准入期间作品库已切换');
+    return this.withLock(async()=>{
+      if(await exists(this.transaction.journal))await this.transaction.recover();
+      const changes:FileChanges=new Map();
+      const state=await this.promptState(run.sessionId,changes,true);
+      if(target){
+        const index=await this.readNarrowSessionState(run.sessionId,false,({library})=>library.novels[target]);
+        if(!index.hit || !index.value || index.value.archived)fail('NOVEL_RECYCLED','目标作品已不存在或已回收');
+      }
+      if(state.binding?.novelId && !run.targetBooks.includes(state.binding.novelId))run.targetBooks.push(state.binding.novelId);
+      if(changes.size)await this.transaction.commit(changes);
+      await stageRun(run,target);
+      if(target && !run.targetBooks.includes(target))run.targetBooks.push(target);
+      return state;
+    },undefined,timeoutMs);
+  }
+
+  async endRun(run:RunIntent){
+    await this.withLock(async()=>{
+      if(await exists(this.transaction.journal))await this.transaction.recover();
+      await retireRun(run);
+    });
+  }
+
+  dispatchCommand(action:string,args:Row,actor:Row,guard?:(state:Workspace)=>void,
+    finish?:(result:any, state:Workspace)=>Promise<FileChanges>,run?:RunIntent) {
+    const attachments:FileChanges=new Map();
+    return runWorkspaceTransaction(this, workspaceCommand(this,action,args,actor,async state=>{
+      await checkOccupancy(this.root,action,args,actor,state);
+      guard?.(state);
+    }),async(result,state)=>{
+      for(const [path,text] of await finish?.(result,state)??[])attachments.set(path,text);
+      if(run && action==='novel.create')await stageRun(run,(result as Row).id);
+      if(run && action==='novel.focus'){
+        await stageRun(run,args.novelId);
+        if(state.guidance?.[sessionHash(actor.sessionId)]!==false){
+          const records=await this.openRecords(true,false);
+          records.state.bindings=state.bindings;
+          const book=await loadActionRecords(records,'preset.read',{novelId:args.novelId},actor);
+          await this.execute(book,'preset.read',{novelId:args.novelId},actor,attachments);
+        }
+      }
+      return attachments;
+    },run && action==='novel.create'?async result=>{
+      await stageRun(run,(result as Row).id);
+    }:undefined);
+  }
+
+  execute(state: Workspace, action: string, args: Row, actor: Row, captures?:FileChanges): any {
     return executeOperation(state, action, args, actor, {
       readPreset: (novel: Row, input: Row, reader: Row, chapterId?: string) =>
         readSessionPreset(novel, input, reader, chapterId, {
           loadSnapshot: (novelId: string, sessionId?: string) =>
             this.loadPresetForRead(state, novelId, sessionId),
-          saveSnapshot: (path: string, value: unknown) =>
-            this.transaction.commit(new Map([[path, JSON.stringify(value)]])),
+          saveSnapshot: async(path,value) => {if(state.guidance?.[sessionHash(reader.sessionId||'')]===false)return;if(!captures)throw needsCapture;captures.set(path, JSON.stringify(value));},
         }),
       validateProject: (novel: Row) => this.validateProject(novel),
     });

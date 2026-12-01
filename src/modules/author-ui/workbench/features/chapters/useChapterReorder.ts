@@ -120,11 +120,11 @@ export function useChapterReorder(options: Options) {
       setOverlay({source: latest.current.chapters, chapters: includeDeleted(latest.current.chapters, result.chapters)});
     } catch (failure: any) {
       // Re-read after a transport failure too: the atomic commit may have succeeded.
-      const results = await Promise.allSettled([call('chapter.list', {novelId, includeDeleted: true}), call('volume.list', {novelId})]);
-      const [chapterResult, volumeResult] = results;
-      if (chapterResult.status === 'fulfilled' && volumeResult.status === 'fulfilled') {
-        setOverlay({source: latest.current.chapters, chapters: chapterResult.value.filter((chapter: ChapterItem) => !chapter.deleted || latest.current.chapters.some(item => item.id === chapter.id))});
-        const confirmed = JSON.stringify(directorySnapshot(chapterResult.value, volumeResult.value)) === JSON.stringify(directorySnapshot(plan.chapters, current.volumes));
+      const latestView=await call('workbench.view',{view:'chapters',novelId}).catch(()=>null);
+      if(latestView){
+        const [chapters,volumes]=latestView;
+        setOverlay({source:latest.current.chapters,chapters:chapters.filter((chapter:ChapterItem)=>!chapter.deleted||latest.current.chapters.some(item=>item.id===chapter.id))});
+        const confirmed=JSON.stringify(directorySnapshot(chapters,volumes))===JSON.stringify(directorySnapshot(plan.chapters,current.volumes));
         if (!confirmed) setError(failure?.code === 'CONFLICT' || /目录.*变化/.test(failure?.message || '') ? '目录已变化，已刷新。请重新拖动。' : '顺序未能保存，请重试。');
       } else {setOverlay(null); setError('无法确认目录顺序，请联网后重试。');}
     } finally {

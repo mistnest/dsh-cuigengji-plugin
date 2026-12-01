@@ -1,3 +1,7 @@
+import { observeCheckpoint } from "./observer-checkpoint.js";
+import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 const IMMEDIATE_EVENTS = /* @__PURE__ */ new Set(["assistant/message", "assistant/attempt", "turn/end", "session/title", "approval/asked", "approval/decided", "user-questions/asked", "user-questions/resolved"]);
 const CURSOR_STEP_EVENTS = /* @__PURE__ */ new Set(["turn/start", "step/start", "llm/retry-started"]);
 function extractUsageSample(data) {
@@ -23,149 +27,225 @@ function slimEvent(event) {
       ...usage !== void 0 ? { usage } : {},
       ...route && (route.provider || route.model) ? { message: { source: { provider: route.provider, model: route.model } } } : {}
     };
-  } else if (type === "turn/end") data = { turn: d.turn, reason: d.reason };
+  } else if (type === "turn/end") data = { turn: d.turn, reason: typeof d.reason === "string" ? d.reason : d.reason?.kind };
   else if (type === "approval/asked" || type === "approval/decided" || type === "user-questions/asked" || type === "user-questions/resolved" || type === "user/message") {
     if (typeof d.id === "string") data.id = d.id;
-    if (d.outcome !== void 0) data.outcome = d.outcome;
   }
   return { seq: event.seq, time: event.time, type, data, noop: !IMMEDIATE_EVENTS.has(type) && !CURSOR_STEP_EVENTS.has(type) && type !== "user/message" };
 }
+const firstSeq = (event) => event.fromSeq ?? event.seq;
 function registerUsage(ctx, usage) {
-  const tasks = /* @__PURE__ */ new Map(), initialized = /* @__PURE__ */ new Set(), buffered = /* @__PURE__ */ new Map();
-  let closed = false, catchingUp = null;
-  const safe = (task) => task.catch((e) => ctx.logger?.warn?.("cuigengji usage: " + e.message));
-  const replay = async (id, background = false) => {
-    const persistence = ctx.get?.("sessionPersistence");
-    if (closed) return;
-    if (!persistence) throw Error("\u4F1A\u8BDD\u5386\u53F2\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
-    let handle;
+  const persistence = ctx.get?.("sessionPersistence");
+  const root = persistence?.rootPath ?? persistence?.root ?? ctx.get?.("profileContext")?.dir ?? process.env.DSH_PROFILE_DIR;
+  let profile;
+  if (typeof root === "string") {
     try {
-      handle = await persistence.open(id, "read");
-      let offset = Math.max(await usage.cursor(id) + 1, handle.inheritedEventCount || 0);
+      profile = realpathSync.native(root);
+    } catch {
+      profile = resolve(root);
+    }
+  }
+  const source = profile ? "dsh:" + createHash("sha256").update(profile).digest("hex") : "dsh";
+  const sessions = /* @__PURE__ */ new Map(), initialized = /* @__PURE__ */ new Set();
+  let closed = false, catchup;
+  const warn = (error) => ctx.logger?.warn?.("cuigengji usage: " + error.message);
+  function receiver(id, inherited = 0) {
+    let state = sessions.get(id);
+    if (!state) {
+      state = { entry: { sessionId: id, source, inherited, events: [] }, dirty: false, through: -1, handed: -1, failures: 0 };
+      sessions.set(id, state);
+    }
+    state.entry.inherited = Math.max(state.entry.inherited, inherited);
+    return state;
+  }
+  function snapshot() {
+    return [...sessions.values()].filter((s) => s.entry.events.length).map((s) => ({ ...s.entry, events: [...s.entry.events] }));
+  }
+  async function replay(state) {
+    const id = state.entry.sessionId;
+    const cursor = await usage.claimObserverCursor(id, source);
+    if (!persistence?.open) return;
+    const handle = await persistence.open(id, "read");
+    try {
+      state.entry.inherited = Math.max(state.entry.inherited, handle.inheritedEventCount || 0);
+      let offset = Math.max(cursor + 1, state.entry.inherited);
       for (; ; ) {
-        if (closed) break;
-        const result = await handle.read(offset, 500);
-        if (!result.events.length) break;
-        await usage.ingest(id, result.events.map(slimEvent), "dsh", handle.inheritedEventCount || 0, false, { background });
-        offset = result.events.at(-1).seq + 1;
+        const batch = await handle.read(offset, 500);
+        if (!batch.events.length) break;
+        const firstLive = state.entry.events[0];
+        const old = batch.events.filter((e) => !firstLive || e.seq < firstSeq(firstLive));
+        if (old.some((e, i) => e.seq !== offset + i)) throw Error("\u5386\u53F2\u4F1A\u8BDD\u4E8B\u4EF6\u5E8F\u53F7\u4E0D\u8FDE\u7EED");
+        if (old.length) await usage.ingest(id, old.map(slimEvent), source, handle.inheritedEventCount || 0, false, { background: true });
+        if (old.length < batch.events.length) break;
+        offset = old.at(-1).seq + 1;
       }
     } finally {
-      await handle?.close();
+      await handle.close();
     }
-  };
-  const peekBuffered = (id) => {
-    const entry = buffered.get(id);
-    if (!entry || !entry.events.length) return null;
-    const events = [...entry.events].sort((a, b) => a.seq - b.seq);
-    return { inherited: entry.inherited, events, maxSeq: events.at(-1).seq };
-  };
-  const ackBuffered = (id, maxSeq) => {
-    const entry = buffered.get(id);
-    if (!entry) return;
-    entry.events = entry.events.filter((e) => e.seq > maxSeq);
-    if (!entry.events.length) buffered.delete(id);
-  };
-  const pushBuffered = (id, inherited, slim) => {
-    let entry = buffered.get(id);
-    if (!entry) {
-      entry = { inherited, events: [] };
-      buffered.set(id, entry);
-    }
-    entry.inherited = inherited;
-    const last = entry.events.at(-1);
-    if (slim.noop && last?.noop && slim.seq >= last.seq) entry.events[entry.events.length - 1] = slim;
-    else entry.events.push(slim);
-  };
-  const schedule = (session, background = false) => {
-    const id = String(session.id), inherited = session.inheritedEventCount || 0;
-    const task = (tasks.get(id) || Promise.resolve()).then(async () => {
-      if (!initialized.has(id)) {
-        try {
-          await replay(id, background);
-          initialized.add(id);
-          usage.observerError(id);
-        } catch (error) {
-          usage.observerError(id, "\u90E8\u5206\u4F1A\u8BDD\u5386\u53F2\u7528\u91CF\u672A\u8BFB\u5B8C\uFF0C\u6B63\u5728\u91CD\u8BD5");
-          throw error;
-        }
-      }
-      const pending = peekBuffered(id);
-      if (pending && !closed) {
-        try {
-          await usage.ingest(id, pending.events, "dsh", pending.inherited ?? inherited, true, { background });
-          ackBuffered(id, pending.maxSeq);
-          usage.observerError(id);
-        } catch (error) {
-          initialized.delete(id);
-          usage.observerError(id, "\u4F1A\u8BDD\u7528\u91CF\u8BB0\u5F55\u6682\u672A\u5199\u76D8\uFF0C\u6B63\u5728\u91CD\u8BD5");
-          throw error;
-        }
-      }
+  }
+  function handoff(state) {
+    if (persistence?.open) return;
+    if (!state.dirty || state.through <= state.handed) return state.handoff;
+    const events = state.entry.events.filter((e) => e.seq > state.handed && e.seq <= state.through);
+    if (!events.length) return state.handoff;
+    const high = events.at(-1).seq, batch = { ...state.entry, events };
+    const previous = state.handoff;
+    if (previous) return previous.then(() => handoff(state));
+    const task = usage.inbox.append(batch).then(() => {
+      state.handed = high;
+    }).finally(() => {
+      if (state.handoff === task) state.handoff = void 0;
     });
-    const guarded = safe(task);
-    tasks.set(id, guarded);
-    return guarded;
-  };
+    state.handoff = task;
+    return task;
+  }
+  async function settle(state) {
+    const id = state.entry.sessionId;
+    if (!initialized.has(id)) {
+      await replay(state);
+      initialized.add(id);
+      if (usage.hasPendingNotification(id)) {
+        const clear = [...state.entry.events].reverse().find((e) => e.type === "turn/start" || e.type === "user/message");
+        if (clear) {
+          state.dirty = true;
+          state.through = Math.max(state.through, clear.seq);
+        }
+      }
+    }
+    while (state.dirty) {
+      await handoff(state);
+      const ready = state.entry.events.filter((e) => e.seq <= state.through);
+      if (!ready.length) break;
+      const cursor = await usage.cursor(id, source);
+      let next = Math.max(cursor + 1, state.entry.inherited);
+      const events = [];
+      for (const event of ready) {
+        if (firstSeq(event) > next) break;
+        events.push(event);
+        next = Math.max(next, event.seq + 1);
+      }
+      if (!events.length) {
+        await replay(state);
+        if (await usage.cursor(id, source) <= cursor) throw Error("\u4F1A\u8BDD\u4E8B\u4EF6\u5E8F\u53F7\u4E0D\u8FDE\u7EED");
+        continue;
+      }
+      const high = events.at(-1).seq;
+      await usage.ingest(id, events, source, state.entry.inherited, true);
+      state.entry.events = state.entry.events.filter((e) => e.seq > high);
+      state.dirty = state.through > high;
+    }
+    state.failures = 0;
+    usage.observerError(id);
+  }
+  function schedule(state) {
+    if (state.task) return state.task;
+    const task = settle(state).catch((error) => {
+      usage.observerError(state.entry.sessionId, "\u4F1A\u8BDD\u7528\u91CF\u4EA4\u63A5\u6216\u7ED3\u7B97\u5931\u8D25\uFF0C\u6B63\u5728\u91CD\u8BD5");
+      if (!closed && !state.retry) {
+        state.retry = setTimeout(() => {
+          state.retry = void 0;
+          void schedule(state).catch(warn);
+        }, Math.min(3e4, 100 * 2 ** Math.min(state.failures++, 8)));
+        state.retry.unref();
+      }
+      throw error;
+    }).finally(() => {
+      state.task = void 0;
+      if (!closed && state.dirty && !state.retry) void schedule(state).catch(warn);
+    });
+    state.task = task;
+    return task;
+  }
+  async function drain(id) {
+    for (const state of sessions.values()) if ((id === void 0 || id === state.entry.sessionId) && (state.dirty || state.task)) {
+      if (state.task) await state.task.catch(() => {
+      });
+      if (state.dirty) await schedule(state);
+    }
+    await usage.recoverInbox();
+  }
+  usage.attachObserver(snapshot, drain, source);
   ctx.on("session/event", (session, event) => {
-    const inherited = session.inheritedEventCount || 0;
-    if (closed || event.seq < inherited) return;
-    const id = String(session.id), slim = slimEvent(event);
-    pushBuffered(id, inherited, slim);
-    const resolvesNotice = (event.type === "turn/start" || event.type === "user/message") && usage.hasPendingNotification(id);
-    if (initialized.has(id) && !IMMEDIATE_EVENTS.has(event.type) && !resolvesNotice) return;
-    void schedule(session, false);
+    if (closed || event.seq < (session.inheritedEventCount || 0)) return;
+    const state = receiver(String(session.id), session.inheritedEventCount || 0);
+    const slim = slimEvent(event), events = state.entry.events, last = events.at(-1);
+    if (last?.seq === slim.seq) return;
+    if (last?.noop && slim.noop && last.seq + 1 === slim.seq) events[events.length - 1] = { ...slim, fromSeq: firstSeq(last) };
+    else if (!last || last.seq < slim.seq) events.push(slim);
+    else if (!events.some((e) => firstSeq(e) <= slim.seq && e.seq >= slim.seq)) {
+      events.push(slim);
+      events.sort((a, b) => a.seq - b.seq);
+    }
+    if (!IMMEDIATE_EVENTS.has(event.type) && !(["turn/start", "user/message"].includes(event.type) && (usage.hasPendingNotification(state.entry.sessionId) || events.some((e) => e.type === "approval/asked" || e.type === "user-questions/asked")))) return;
+    state.dirty = true;
+    state.through = Math.max(state.through, event.seq);
+    void handoff(state)?.catch(warn);
+    usage.observed();
+    if (!state.retry) void schedule(state).catch(warn);
   });
-  ctx.on("session/flush", async (session) => {
-    await tasks.get(String(session.id));
+  observeCheckpoint(ctx, (session) => {
+    const state = sessions.get(String(session.id));
+    return state ? handoff(state) : void 0;
   });
   ctx.on("session/created", (session) => {
-    void schedule(session, true);
+    void schedule(receiver(String(session.id), session.inheritedEventCount || 0)).catch(warn);
   });
   ctx.on("user-questions/request", async (request, next) => {
-    const sessionId = String(request.agent?.session?.id || request.agent?.id || ""), id = "question:" + String(request.wait?.callId || Date.now()) + ":" + sessionId;
-    void safe(usage.notification({ id, kind: "question", sessionId, time: Date.now(), text: "AI \u6709\u95EE\u9898\u60F3\u8BF7\u4F60\u51B3\u5B9A\u3002", pending: true }));
+    const sessionId = String(request.agent?.session?.id || request.agent?.id || ""), id = "question:" + source + ":" + String(request.wait?.callId || Date.now()) + ":" + sessionId;
+    void usage.notification({ id, kind: "question", sessionId, observerSource: source, time: Date.now(), text: "AI \u6709\u95EE\u9898\u60F3\u8BF7\u4F60\u51B3\u5B9A\u3002", pending: true }).catch(warn);
     try {
       return await next();
     } finally {
-      void safe(usage.resolveNotification(id));
+      void usage.resolveNotification(id).catch(warn);
     }
   });
-  const catchup = () => {
-    if (closed || catchingUp) return catchingUp || Promise.resolve();
-    catchingUp = safe((async () => {
-      const p = ctx.get?.("sessionPersistence");
-      if (!p?.list) return;
-      let count = 0;
-      for (const item of await p.list()) {
-        if (closed) break;
-        const id = item?.header?.id;
-        if (id && !initialized.has(id)) {
-          await schedule({ id }, true);
-          if (++count % 8 === 0) await new Promise((resolve) => setImmediate(resolve));
-        }
+  async function replayPage(ids) {
+    const cursors = await usage.historyCursors(ids, source);
+    const batch = [];
+    for (const id of ids) {
+      if (closed) break;
+      if (sessions.has(id) || cursors.get(id) === null) {
+        await schedule(receiver(id));
+        continue;
       }
-    })()).finally(() => {
-      catchingUp = null;
+      const handle = await persistence.open(id, "read");
+      let complete = false;
+      try {
+        const inherited = handle.inheritedEventCount || 0, offset = Math.max(inherited, (cursors.get(id) ?? -1) + 1);
+        const { events } = await handle.read(offset, 64);
+        if (events.some((e, i) => e.seq !== offset + i)) throw Error("\u5386\u53F2\u4F1A\u8BDD\u4E8B\u4EF6\u5E8F\u53F7\u4E0D\u8FDE\u7EED");
+        complete = events.length === 0 || events.length < 64 && !(await handle.read(offset + events.length, 1)).events.length;
+        if (complete) batch.push({ sessionId: id, source, inherited, events: events.map(slimEvent) });
+      } finally {
+        await handle.close();
+      }
+      if (!complete) await schedule(receiver(id));
+    }
+    const cold = (id) => !sessions.has(id);
+    const consumed = await usage.ingestHistory(batch.filter((entry) => entry.events.length), cold);
+    for (const entry of batch) if (cold(entry.sessionId) && (!entry.events.length || consumed.has(entry.sessionId))) initialized.add(entry.sessionId);
+  }
+  const scan = () => {
+    if (closed || catchup) return;
+    catchup = (async () => {
+      await usage.recoverInbox();
+      const ids = [...new Set((await persistence?.list?.() || []).map((item) => item?.header?.id).filter((id) => typeof id === "string" && !initialized.has(id)))];
+      for (let i = 0; i < ids.length && !closed; i += 32) await replayPage(ids.slice(i, i + 32));
+    })().catch(warn).finally(() => {
+      catchup = void 0;
     });
-    return catchingUp;
   };
-  const boot = setTimeout(() => {
-    void catchup();
-  }, 200), retry = setInterval(() => {
-    void catchup();
-  }, 6e4);
-  boot.unref?.();
-  retry.unref?.();
+  const boot = setTimeout(scan, 200), timer = setInterval(scan, 6e4);
+  boot.unref();
+  timer.unref();
   usage.start();
   ctx.effect?.(() => async () => {
-    const pendingBuffers = [...buffered.entries()];
-    buffered.clear();
-    for (const [id, entry] of pendingBuffers) if (entry.events.length) await safe(usage.ingest(id, entry.events.sort((a, b) => a.seq - b.seq), "dsh", entry.inherited, true));
     closed = true;
     clearTimeout(boot);
-    clearInterval(retry);
-    if (catchingUp) await catchingUp;
-    await Promise.allSettled([...tasks.values()]);
+    clearInterval(timer);
+    for (const state of sessions.values()) clearTimeout(state.retry);
+    await catchup;
+    await drain();
     await usage.close();
   });
 }

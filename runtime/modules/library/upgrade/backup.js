@@ -39,7 +39,11 @@ async function barrier(path) {
   }
 }
 async function durableJson(path, value) {
-  await mkdir(dirname(path), { recursive: true, mode: 448 });
+  if (path.endsWith(join("runtime", "upgrade.json"))) {
+    await mkdir(dirname(path), { mode: 448 }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  } else await mkdir(dirname(path), { recursive: true, mode: 448 });
   const temporary = `${path}.tmp-${randomUUID()}`, handle = await open(temporary, "wx", 384);
   try {
     await handle.writeFile(JSON.stringify(value, null, 2));
@@ -70,7 +74,7 @@ async function fileHash(path) {
   return sha.digest("hex");
 }
 function excluded(path) {
-  return path === ".lock" || /^\.dead-lock-/.test(path) || path === "runtime/upgrade.json" || /^runtime\/upgrade\.json\.tmp-/.test(path);
+  return path === "runtime/clients" || /^runtime\/active-runs(?:-[a-f0-9-]{36})?\.json(?:\.next)?$/.test(path) || path === "runtime/head-handoff" || /^runtime\/control\.sqlite(?:-(?:wal|shm|journal))?$/.test(path) || path === ".lock" || /^\.dead-lock-/.test(path) || path === "runtime/upgrade.json" || /^runtime\/upgrade\.json\.tmp-/.test(path);
 }
 async function copyTree(source, target, entries, path = "") {
   const stat = await lstat(source);

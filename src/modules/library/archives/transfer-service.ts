@@ -36,8 +36,11 @@ export class TransferService {
   private async locked<T>(fn: (state: Workspace) => Promise<T> | T): Promise<T> {
     return this.store.withLock(async () => fn((await this.store.load()) as Workspace));
   }
+  private query<T>(fn: (state: Workspace) => Promise<T> | T) {
+    return this.workData.locked(state => fn(state as Workspace), true);
+  }
   async catalog(): Promise<Catalog> {
-    return this.store.withLock(async () => {
+    return this.store.withPublishedView(async () => {
       const state = (await this.store.readTransferIndex()) as Workspace;
       return {
         ...catalog(Object.values(state.novels)),
@@ -218,7 +221,7 @@ export class TransferService {
   }
   async preview({ file, options = {} }: { file: TransferFile; options?: ImportOptions }) {
     const recognized = this.validate(recognize(file, options));
-    return this.locked(
+    return this.query(
       async (state) => (await this.plan(state, recognized, this.options(recognized, options))).preview,
     );
   }
@@ -333,12 +336,12 @@ export class TransferService {
   }
   async exportPreview({ selection, format = 'package' }: { selection: Selection; format?: ExportFormat }) {
     if (selection.kind === 'workspace')
-      return this.locked((state) => ({
+      return this.query((state) => ({
         counts: counts(Object.values(state.novels)),
         dependencies: [],
         warnings: ['包含所有作品、回收站与历史、会话绑定、请求记录和日志。DSH 聊天与 API 配置不在此备份中。'],
       }));
-    return this.locked((state) => {
+    return this.query((state) => {
       this.checkFormat(selection, format);
       const slice = selectProjects(Object.values(state.novels), selection);
       return { counts: counts(slice.projects), dependencies: slice.dependencies, warnings: slice.warnings };
@@ -362,7 +365,7 @@ export class TransferService {
         mime: 'application/json',
         content: JSON.stringify(await this.workData.export(), null, 2),
       };
-    return this.locked((state) => {
+    return this.query((state) => {
       const slice = selectProjects(Object.values(state.novels), selection);
       const name = (slice.projects.length === 1 ? slice.projects[0].title : `${slice.projects.length}部作品`)
         .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')

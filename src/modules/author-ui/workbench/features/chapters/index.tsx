@@ -40,7 +40,7 @@ export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate 
   const descending=displayOrder!=='asc';
   const [poll,setPoll] = useState(0);
   const { ask,confirm } = useDialog();
-  const resource = useResource(() => Promise.all([call('chapter.list',{novelId,includeDeleted:true}) as Promise<ChapterItem[]>,call('volume.list',{novelId}) as Promise<Volume[]>]),[call,novelId,tick,poll]);
+  const resource = useResource<[ChapterItem[],Volume[]]>(signal=>call('workbench.view',{view:'chapters',novelId},signal),[call,novelId,tick,poll],{identity:[call,novelId]});
   useEffect(()=>{const timer=setInterval(()=>setPoll(n=>n+1),5000);return ()=>clearInterval(timer);},[]);
   const [savedChapters=[],volumes=[]] = resource.value || [];
   const reorder=useChapterReorder({chapters:savedChapters,volumes,call,novelId,busy,descending,onMoved:volumeId=>{setPoll(n=>n+1);setCollapsed(old=>({...old,[volumeId||'none']:false}));}});

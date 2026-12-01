@@ -16,9 +16,21 @@ export function playCompanionSound(rpc:PetRPC,sound:PetPresentation['sound']){
 export function useCompanionPresentation(rpc:PetRPC,index:number,sessionId?:string,presentTouches=true){
   const [value,setValue]=useState<PetPresentation|null>(null),[error,setError]=useState('');
   const latest=useRef({index,sessionId,presentTouches});latest.current={index,sessionId,presentTouches};
-  const mounted=useRef(true),sequence=useRef(0);
-  const request=useCallback(async(kind?:string)=>{const seq=++sequence.current,sent=latest.current;try{const result=await rpc('usage.presentation',{index:sent.index,sessionId:sent.sessionId,kind},sent.sessionId);if(mounted.current&&sent.sessionId===latest.current.sessionId){if(kind&&latest.current.presentTouches&&result.event?.id?.startsWith('touch:'))playCompanionSound(rpc,result.sound);if(seq===sequence.current){setValue(result);setError('');}}}catch{if(mounted.current&&seq===sequence.current)setError('用量暂未连接');}},[rpc]);
-  useEffect(()=>{mounted.current=true;const timer=setInterval(()=>void request(),4000);return()=>{mounted.current=false;clearInterval(timer);};},[request]);
+  const mounted=useRef(true),sequence=useRef(0),poll=useRef<AbortController|null>(null);
+  const request=useCallback(async(kind?:string)=>{
+    if(!kind && poll.current)return;
+    const controller=new AbortController(),seq=++sequence.current,sent=latest.current;
+    if(!kind)poll.current=controller;
+    try{
+      const result=await rpc('usage.presentation',{index:sent.index,sessionId:sent.sessionId,kind},sent.sessionId,controller.signal);
+      if(mounted.current && !controller.signal.aborted && sent.sessionId===latest.current.sessionId){
+        if(kind && latest.current.presentTouches && result.event?.id?.startsWith('touch:'))playCompanionSound(rpc,result.sound);
+        if(seq===sequence.current){setValue(result);setError('');}
+      }
+    }catch{if(mounted.current && !controller.signal.aborted && seq===sequence.current)setError('用量暂未连接');}
+    finally{if(poll.current===controller)poll.current=null;}
+  },[rpc]);
+  useEffect(()=>{mounted.current=true;const timer=setInterval(()=>void request(),4000);return()=>{mounted.current=false;poll.current?.abort();poll.current=null;clearInterval(timer);};},[request,sessionId]);
   useEffect(()=>{void request();},[request,index,sessionId]);
   return {value,error,request};
 }
