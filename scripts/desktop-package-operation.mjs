@@ -6,10 +6,16 @@ import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const {context,args,options,runtime}=JSON.parse(process.argv[2]);
+const {context,args,options,runtime,initializeProfile}=JSON.parse(process.argv[2]);
 const resources=join(dirname(process.execPath),'resources');
 const anchor=runtime?.anchor || join(resources,'app.asar/dsh/node_modules/@deepseek-ai/dsh/package.json');
 const requireDesktop=createRequire(anchor);
+if (initializeProfile) {
+  // Keep the disposable manifest and let DSH supply its normal patch and
+  // workspace settings. In particular, the host provides shared peer modules.
+  const {initProfile}=await import(pathToFileURL(requireDesktop.resolve('@deepseek-ai/dsh-app-boot')));
+  initProfile(context.dir,[]);
+}
 const {runPluginCommand}=await import(pathToFileURL(requireDesktop.resolve('@deepseek-ai/dsh-plugin-manager/operations')));
 const candidates=['runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs','runtime/pnpm/bin/pnpm.mjs'];
 const pnpm=runtime?.pnpm || candidates.map(path=>join(resources,path)).find(existsSync);

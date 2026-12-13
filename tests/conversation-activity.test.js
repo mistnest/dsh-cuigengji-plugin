@@ -13,7 +13,8 @@ import {LIBRARY_DISCUSSION,localDay} from '../src/modules/workspace/activity/act
 import {WorkData} from '../src/modules/library/archives/workspace-archive.ts';
 import {Store} from '../src/composition/store.ts';
 import {Context} from '@deepseek-ai/cordis';
-import Sessions from '@deepseek-ai/dsh-session';
+import {createLiveSession, MemorySessionDataService} from '@deepseek-ai/dsh-agent-loop-testkit';
+import Sessions from '@deepseek-ai/dsh-session-store';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 
 async function fixture(t){
@@ -68,9 +69,11 @@ test('a fresh unbound conversation follows default-on guidance; explicitly switc
 
 test('real DSH session publication and flush persist submitted human counts without a model call',async t=>{
   const {libraries,store,actor}=await fixture(t),ctx=new Context();
-  await ctx.plugin(Sessions);t.after(()=>ctx.fiber.dispose());
+  t.after(()=>ctx.fiber.dispose());
+  await ctx.plugin(MemorySessionDataService);
+  await ctx.plugin(Sessions);
   registerConversationActivity(ctx,libraries);
-  const session=ctx.sessions.create('real-author',{meta:{cwd:store.root}});
+  const session=await createLiveSession(ctx,{id:'real-author',meta:{cwd:store.root}});
   session.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:'大白饭\n新的灵感'}]}),{surfaceOp:'append'});
   await ctx.sessions.flush(session);
   const stats=await store.dispatch('activity.stats',{from:localDay(),to:localDay()},actor);

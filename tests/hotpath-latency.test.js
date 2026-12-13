@@ -1,5 +1,6 @@
 import {Context} from '@deepseek-ai/cordis';
-import Sessions from '@deepseek-ai/dsh-session';
+import {createLiveSession, MemorySessionDataService} from '@deepseek-ai/dsh-agent-loop-testkit';
+import Sessions from '@deepseek-ai/dsh-session-store';
 import Llm,{LlmAdapter,createAssistantMessage,createUserMessage} from '@deepseek-ai/dsh-llm';
 import * as Checkpoint from '@deepseek-ai/dsh-session-checkpoint-policy';
 import {channel} from 'node:diagnostics_channel';
@@ -332,6 +333,7 @@ test('real DSH checkpoints enter the adapter while replay, ledger, and project w
   });
   await library.current.maintenance.ensureReady();
   await service.initialize();
+  await ctx.plugin(MemorySessionDataService);
   await ctx.plugin(Sessions);await ctx.plugin(Llm);
   ctx.provide('sessionPersistence',{root:join(parent,'history'),list:async()=>[],open:async id=>{
     if(id==='hung'){historyStarted.resolve();await historical.promise;}
@@ -352,8 +354,9 @@ test('real DSH checkpoints enter the adapter while replay, ledger, and project w
     if(state.pending){ledgerStarted.resolve();await ledger.promise;}
     return original(state);
   };
-  ctx.sessions.create('hung',{meta:{cwd:parent}});await historyStarted.promise;
-  const session=ctx.sessions.create('writer',{meta:{cwd:library.current.store.root}});
+  await createLiveSession(ctx,{id:'hung',meta:{cwd:parent}});
+  await historyStarted.promise;
+  const session=await createLiveSession(ctx,{id:'writer',meta:{cwd:library.current.store.root}});
   const signal=new AbortController().signal;
   releaseProject=await library.current.store.acquire();
   session.append('turn/start',{turn:1});

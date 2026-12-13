@@ -118,6 +118,9 @@ test('market sync preserves author text and refuses unfamiliar sources',()=>{
   const result=marketUpdate(text,version); assert.ok(result.startsWith(text.split('tarball:')[0]));
   assert.match(result,/v0\.4\.3\/dsh-cuigengji-plugin-0\.4\.3\.tgz/);
   assert.equal(marketUpdate(result,version),result);
+  const current=text.replace(`name: ${PACKAGE}`,`name: ${REPOSITORY}`);
+  assert.equal(marketUpdate(current,version),result.replace(`name: ${PACKAGE}`,`name: ${REPOSITORY}`));
+  assert.throws(()=>marketUpdate(current.replace(`name: ${REPOSITORY}`,`name: other/${PACKAGE}`),version));
   assert.throws(()=>marketUpdate(text.replace('tarball: https://github.com/','tarball: https://other.invalid/'),version));
 });
 

@@ -6,15 +6,10 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Context} from '@deepseek-ai/cordis';
-import AgentRegistry from '@deepseek-ai/dsh-agent';
-import Sessions from '@deepseek-ai/dsh-session';
+import {mountAgentLoopTestDependencies} from '@deepseek-ai/dsh-agent-loop-testkit';
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl';
-import Projections from '@deepseek-ai/dsh-session-projection';
 import Query from '@deepseek-ai/dsh-session-query';
-import Llm,{LlmAdapter} from '@deepseek-ai/dsh-llm';
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
-import Tools from '@deepseek-ai/dsh-tools';
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 import AgentLoop from '@deepseek-ai/dsh-agent-loop';
 import Subagents from '@deepseek-ai/dsh-subagent';
 import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process';
@@ -48,10 +43,11 @@ async function closeParent(ctx,handle) {
 
 async function host(root,local,store,policy){
   const ctx=new Context();
-  await ctx.plugin(Projections);await ctx.plugin(Sessions);await ctx.plugin(AgentRegistry);
-  await ctx.plugin(Jsonl,{root:join(root,'sessions'),compression:'none'});await ctx.plugin(Llm);
+  await mountAgentLoopTestDependencies(ctx,{systemPrompt:{includeRuntimeContext:false,includeHarnessIdentity:false}});
+  await ctx.plugin(Jsonl,{root:join(root,'sessions'),compression:'none'});
   ctx.llm.registerAdapter(['local-synthetic'],local);
-  await ctx.plugin(SystemPrompt,{includeRuntimeContext:false,includeHarnessIdentity:false});await ctx.plugin(Tools);await ctx.plugin(NativeToolExecutor);await ctx.plugin(Query);await ctx.plugin(AgentLoop);
+  await ctx.plugin(Query);
+  await ctx.plugin(AgentLoop);
   await ctx.plugin(LocalFileSystem);await ctx.plugin(WorkingDirectory,{defaultDirectory:root});
   await ctx.plugin(Subagents,{maxDepth:2});await ctx.plugin(Spawn,{providerName:'spawn'});
   if(policy){policy.register(ctx,{disconnect:async()=>{}});registerPrompt(ctx,{store,resolveBinding:policy.resolveBinding});}

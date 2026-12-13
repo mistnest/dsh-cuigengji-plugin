@@ -157,7 +157,7 @@ export function matchingTrust(entries) {
 }
 
 export function marketUpdate(text, version) {
-  assert.match(text,new RegExp(`^name: ${PACKAGE}$`,'m'));
+  assert.match(text,new RegExp(`^name: (?:${REPOSITORY}|${PACKAGE})$`,'m'));
   assert.match(text,new RegExp(`^url: https://github\\.com/${REPOSITORY}$`,'m'));
   const rows=text.match(/^tarball: .+$/gm);
   assert.equal(rows?.length,1,'Market entry must have exactly one archive target');

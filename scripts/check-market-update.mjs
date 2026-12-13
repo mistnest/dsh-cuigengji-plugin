@@ -6,6 +6,8 @@ import { dirname, join, resolve, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { setTimeout as delay } from 'node:timers/promises';
+import { desktopLauncher, openDesktopWorkbench } from './desktop-workbench.mjs';
 
 // Run the published market's real routes and Desktop adapter against the actual
 // bundled pluginManager in a disposable Host. No model calls or user profile.
@@ -48,7 +50,7 @@ if(argv.includes('--with-git')){
   assert.equal(git.status,0,'The GitHub-source audit requires Git to resolve repository updates');
   env.PATH+=';'+dirname(git.stdout.trim().split(/\r?\n/u)[0]);
 }
-for (const key of ['NODE_OPTIONS', 'CUIGENGJI_DATA_ROOT', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'DSH_URL', 'DSH_TOKEN']) delete env[key];
+for (const key of ['NODE_OPTIONS', 'CUIGENGJI_DATA_ROOT', 'CUIGENGJI_USAGE_ROOT', 'CUIGENGJI_EXTERNAL_ROOT', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'DSH_URL', 'DSH_TOKEN']) delete env[key];
 const report = { mode, marketVersion, oldPackage:oldSpec, targetVersion, root, gitAvailable:argv.includes('--with-git'), ok: false, modelCalls: 0, checks: [] };
 let host, browser, page, hostLog = '';
 const redact = text => text.replace(/([?&]token=)[\w-]+/gu, '$1[redacted]');
@@ -64,7 +66,7 @@ function run(file, args, timeout = 300000) {
   });
 }
 async function install(spec, activateNewBundles) {
-  const input = { context: { profile: profileName, dir: profile, cwd: root, home }, args: ['add', spec, `--registry=${registry}`],
+  const input = { initializeProfile: true, context: { profile: profileName, dir: profile, cwd: root, home }, args: ['add', spec, `--registry=${registry}`],
     options: { execution: 'service', activateNewBundles, outputBytes: 5000, lockWaitMs: 10000, idleTimeoutMs: 120000, lookupTimeoutMs: 20000 } };
   const out = await run(exe, ['--expose-internals', helper, JSON.stringify(input)]);
   const result = JSON.parse(out.trim().split(/\r?\n/u).at(-1));
@@ -77,7 +79,7 @@ async function boot() {
   host = spawn(exe, ['--expose-internals', hostCli, '--profile', profileName, '--host', '127.0.0.1', '--port', '0', '--no-open'],
     { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const url = await new Promise((done, reject) => {
-    const timer = setTimeout(() => reject(new Error('Host startup timed out: ' + redact(hostLog.slice(-1500)))), 90000);
+    const timer = setTimeout(() => reject(new Error('Host startup timed out: ' + redact(hostLog.slice(-1500)))), 120000);
     const receive = bytes => {
       hostLog += bytes;
       const match = hostLog.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+/u);
@@ -87,7 +89,7 @@ async function boot() {
     host.once('exit', code => { clearTimeout(timer); reject(new Error(`Host exited ${code}: ${redact(hostLog.slice(-2000))}`)); });
   });
   browser = await chromium.launch({ headless: true });
-  page = await browser.newPage();
+  page = await browser.newPage({locale:'zh-CN', viewport:{width:1600,height:1000}});
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
   const origin = new URL(url).origin;
   const post = async (path, body) => {
@@ -200,8 +202,16 @@ export function apply(ctx){
     assert.equal(result.body.result?.ok, true, JSON.stringify(result));
     return result.body.result.value;
   };
-  report.maintenance = await rpc('maintenance.status');
-  assert.equal(report.maintenance.status, 'ready');
+  // The web server can accept requests before the library's startup check ends.
+  // Wait only while it is actually starting. Do not retry a failed migration.
+  const deadline=Date.now()+60000;
+  do {
+    report.maintenance = await rpc('maintenance.status');
+    if (!['pending','running'].includes(report.maintenance.status)) break;
+    await delay(200);
+  } while (Date.now()<deadline);
+  assert.equal(report.maintenance.status, 'ready', JSON.stringify(report.maintenance));
+  assert.equal(report.maintenance.pluginVersion, expectedVersion);
   const books = await rpc('novel.list', { includeArchived: true });
   if (upgrading) {
     const before = JSON.parse(await readFile(join(root, 'before-upgrade.json'), 'utf8'));
@@ -222,6 +232,8 @@ export function apply(ctx){
   report.verification = await rpc('maintenance.verify', { expectedVersion, expectedDataRoot: data });
   assert.equal(report.verification.verified, true);
   report.checks.push('backend route and maintenance ready after host restart; synthetic works accessible');
+  await openDesktopWorkbench(page,await desktopLauncher(page),expectedVersion);
+  report.checks.push('visible workbench and running backend agree on the installed version after restart');
   report.ok = true;
 } catch (error) {
   report.error = redact(error.message);

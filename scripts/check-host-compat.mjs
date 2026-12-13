@@ -10,6 +10,7 @@ import {chromium,expect} from '@playwright/test';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {selectSettingsCategory} from '../tests/helpers/navigation.mjs';
+import {desktopLauncher,openDesktopWorkbench} from './desktop-workbench.mjs';
 
 const argv=process.argv.slice(2),arg=name=>argv[argv.indexOf(name)+1];
 assert.ok((argv.includes('--desktop-exe')!==argv.includes('--cli'))&&argv.includes('--package'),'(--desktop-exe <exe> | --cli <bin.js> --pnpm <pnpm.mjs>) --package <tgz> [--report <json>]');
@@ -30,6 +31,7 @@ try {
   await mkdir(profile,{recursive:true});
   await writeFile(join(profile,'package.json'),JSON.stringify({name:'isolated-host-compatibility',private:true,dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app']}}}));
   const installed=spawnSync(exe,['--expose-internals',fileURLToPath(new URL('./desktop-package-operation.mjs',import.meta.url)),JSON.stringify({
+    initializeProfile:true,
     context:{profile:'compatibility',dir:profile,cwd:root,home},args:['add',archive,...(argv.includes('--registry')?['--registry='+arg('--registry')]:[])],options:{execution:'service',outputBytes:5000,activateNewBundles:true,idleTimeoutMs:120000,lookupTimeoutMs:20000,lockWaitMs:10000},
     ...(cliMode?{runtime:{anchor:hostAnchor,pnpm:resolve(arg('--pnpm'))}}:{}),
   })],{env,encoding:'utf8',windowsHide:true,timeout:240000});
@@ -38,6 +40,7 @@ try {
   assert.equal(installation.exitCode,0,installation.output);report.dshVersion=installation.runtimeVersion;
   const metadata=spawnSync(exe,['--expose-internals',fileURLToPath(new URL('./check-installed-metadata.mjs',import.meta.url)),profile,...(hostAnchor?[hostAnchor]:[])],{env,encoding:'utf8',windowsHide:true,timeout:30000});
   assert.equal(metadata.status,0,metadata.stderr||metadata.stdout);report.metadata=JSON.parse(metadata.stdout.trim());
+  assert.equal(report.metadata.version,manifest.version,'The workbench must load the release candidate');
   const probe=join(root,'probe.mjs');
   await mkdir(join(root,'writing-workspace'));
   await writeFile(probe,`export const inject=['connection','cuigengji','tools','skills','workspaceRegistry'];
@@ -63,21 +66,12 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().endsWith('/api/cuigengji/dispatch')){const payload=request.postDataJSON()?.payload;if(payload?.sessionId)sessionId=payload.sessionId;}});
   page.on('response',response=>{if(response.url().endsWith('/api/cuigengji/dispatch')&&response.status()!==200)failedRpc.push(response.status());});
-  await page.goto(url);const launcher=page.getByRole('button',{name:'打开催更姬',exact:true});await expect(launcher).toBeVisible();
-  await expect(launcher.locator('img.cg-launcher-icon')).toHaveJSProperty('naturalWidth',192);
-  // DSH's first-run preview notice and optional login prompt, without credentials.
-  const next=page.getByRole('button',{name:/^(继续|Continue)$/});await next.waitFor({state:'visible',timeout:2500}).catch(()=>{});if(await next.isVisible())await next.click();
-  const onboarding=page.getByText(/^(开始使用|Get started)$/i);await onboarding.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-  if(await onboarding.isVisible())await page.getByRole('button',{name:/^(关闭|Close)$/}).last().click();
-  const later=page.getByRole('button',{name:/^(稍后配置|Configure later|Set up later)$/i});if(await later.isVisible())await later.click();
+  await page.goto(url);
+  const launcher=await desktopLauncher(page);
   const seeded=await page.request.post(new URL('/api/isolated-cuigengji-probe',url).href,{headers:{origin:new URL(url).origin},data:{name:'fixture-workspace',args:{path:join(root,'writing-workspace')}}});
   assert.equal(seeded.status(),200);await expect(page.getByRole('treeitem',{name:'兼容验收',exact:true})).toBeVisible();
-  await launcher.click();
-  const connect=page.getByRole('button',{name:'进入工作台',exact:true});
-  const workbench=page.getByRole('region',{name:'催更姬小说工作台'});
-  await expect(connect.or(workbench).first()).toBeVisible({timeout:30000});
-  if(await connect.isVisible())await connect.click();
-  await expect(workbench).toBeVisible({timeout:30000});
+  const workbench=await openDesktopWorkbench(page,launcher,manifest.version);
+  report.checks.push('visible workbench version agrees with the installed manifest');
   await workbench.getByRole('button',{name:'＋ 新建作品',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'作品名称',exact:true});await dialog.getByLabel('输入值').fill('雾港 · 新宿主兼容验收');await dialog.getByRole('button',{name:/^(确定|Confirm)$/}).click();
   await expect(workbench.getByRole('button',{name:'规划',exact:true})).toBeVisible();assert.ok(sessionId);

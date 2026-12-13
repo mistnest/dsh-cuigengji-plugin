@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Context} from '@deepseek-ai/cordis';
 import Projections from '@deepseek-ai/dsh-session-projection';
-import Sessions from '@deepseek-ai/dsh-session';
+import {createLiveSession, MemorySessionDataService} from '@deepseek-ai/dsh-agent-loop-testkit';
+import Sessions from '@deepseek-ai/dsh-session-store';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import {registerPrompt} from '../src/modules/access/guidance/prompt.ts';
 
 test('DSH admits, replaces and retires the writing instructions in real session events', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
+  await ctx.plugin(MemorySessionDataService);
   await ctx.plugin(Projections);
   await ctx.plugin(Sessions);
   await ctx.plugin(SystemPrompt, {includeHarnessIdentity: false, includeRuntimeContext: false});
@@ -21,7 +23,7 @@ test('DSH admits, replaces and retires the writing instructions in real session 
     throw Error(action);
   }};
   registerPrompt(ctx, {store});
-  const session = ctx.sessions.create();
+  const session = await createLiveSession(ctx, {id: 'writing-admission'});
   async function admit() {
     const assembly = await ctx.systemPrompt.assemble({session, agent: {id: session.id}});
     const updates = assembly.systemUpdates(false);

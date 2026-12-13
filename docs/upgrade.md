@@ -1,10 +1,10 @@
 # 更新与数据迁移
 
-本指南的目标版本为 **0.7.1**，最低宿主要求保持 DSH `>=0.2.0-rc.2`。本版修复 Linux 重建作品库目录后的旧锁清扫，详见[更新记录](CHANGELOG.md)。
+本指南的目标版本为 **0.7.2**，最低宿主要求保持 DSH `>=0.2.0-rc.2`。本版适配 DSH 0.3.0-rc.1，详见[更新记录](CHANGELOG.md)。
 
-安装或更新使用 `dsh-cuigengji-plugin@0.7.1`，也可使用 [Release 成品包](https://github.com/mistnest/dsh-cuigengji-plugin/releases/tag/v0.7.1)。普通用户无需 Git、Node.js 或源码构建。将 [Agent 安装指南](agent-installation.md)交给负责更新的 AI，由它保留配置、重启并验收。已有作品无需重新导入。
+安装或更新使用 `dsh-cuigengji-plugin@0.7.2`，也可使用 [Release 成品包](https://github.com/mistnest/dsh-cuigengji-plugin/releases/tag/v0.7.2)。普通用户无需 Git、Node.js 或源码构建。将 [Agent 安装指南](agent-installation.md)交给负责更新的 AI，由它保留配置、重启并验收。已有作品无需重新导入。
 
-## 从 0.6.2 或 0.7.0 升级到 0.7.1
+## 从 0.6.2、0.7.0 或 0.7.1 升级到 0.7.2
 
 请先保存编辑并退出所有使用旧插件的 DSH 窗口和后台宿主，然后用同一配置打开原库。新版继续读取布局 5，并在升级时核验作品、历史与引用。同机多个新版宿主可共享本地库，运行占用由本机内核判活。跨机器同时编辑同一同步目录或网络共享超出了该互斥范围。
 
@@ -70,7 +70,7 @@
 再使用更新前记下的实际目录与作品 ID：
 
 ```json
-{"action":"verify","args":{"expectedVersion":"0.7.1","expectedDataRoot":"C:\\Users\\用户\\AppData\\Local\\cuigengji","expectedNovelIds":[]}}
+{"action":"verify","args":{"expectedVersion":"0.7.2","expectedDataRoot":"C:\\Users\\用户\\AppData\\Local\\cuigengji","expectedNovelIds":[]}}
 ```
 
 只有 `status.status=ready` 且 `verify.verified=true`，实际版本、数据根和原作品均正确，才报告完成。安装器显示成功或磁盘包已更新，不能代替重启后的核对。
