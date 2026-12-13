@@ -41,6 +41,19 @@ try {
   const metadata=spawnSync(exe,['--expose-internals',fileURLToPath(new URL('./check-installed-metadata.mjs',import.meta.url)),profile,...(hostAnchor?[hostAnchor]:[])],{env,encoding:'utf8',windowsHide:true,timeout:30000});
   assert.equal(metadata.status,0,metadata.stderr||metadata.stdout);report.metadata=JSON.parse(metadata.stdout.trim());
   assert.equal(report.metadata.version,manifest.version,'The workbench must load the release candidate');
+  if(!cliMode){
+    const entry=join(profile,'node_modules',manifest.name,'runtime/adapters/dsh/rename-installation.js');
+    const before=await readFile(join(profile,'package.json'),'utf8');
+    const preview=spawnSync(exe,['--expose-internals',entry,'--profile',profile,'--home',home],
+      {env,encoding:'utf8',windowsHide:true,timeout:60000});
+    assert.equal(preview.status,0,preview.stderr||preview.stdout||preview.error?.message);
+    const rename=JSON.parse(preview.stdout);
+    assert.equal(rename.mode,'preview');
+    assert.equal(rename.installedVersion,manifest.version);
+    assert.deepEqual(rename.changedFiles,[]);
+    assert.equal(await readFile(join(profile,'package.json'),'utf8'),before);
+    report.checks.push('offline migration preview loads the desktop lock helper in a default profile without changing settings');
+  }
   const probe=join(root,'probe.mjs');
   await mkdir(join(root,'writing-workspace'));
   await writeFile(probe,`export const inject=['connection','cuigengji','tools','skills','workspaceRegistry'];

@@ -1,12 +1,23 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { PACKAGE_NAME, LEGACY_PACKAGE_NAME, renamedBundles, renamedPatch } from "./package-identity.js";
 import { queryDesktopProcesses } from "./desktop-processes.js";
 const hash = (text) => createHash("sha256").update(text).digest("hex");
+async function atomicWriter() {
+  if (process.versions.electron) {
+    const anchor = join(dirname(process.execPath), "resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/package.json");
+    if (existsSync(anchor)) {
+      const entry = createRequire(anchor).resolve("@deepseek-ai/dsh-atomic-write");
+      return import(pathToFileURL(entry).href);
+    }
+  }
+  return import("@deepseek-ai/dsh-atomic-write");
+}
 async function regularFile(path, optional = false) {
   const stat = await lstat(path).catch((error) => {
     if (optional && error.code === "ENOENT") return null;
@@ -31,6 +42,7 @@ async function renameInstallation(options, assertStopped = requireStoppedDesktop
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Profile must be an ordinary existing directory");
   if (options.home && !isAbsolute(options.home)) throw new Error("--home must be an absolute DSH home path");
   if (options.apply) assertStopped(options.desktopExe);
+  const { withFileLock, writeFileAtomic } = await atomicWriter();
   return withFileLock(manifestPath, async () => {
     if (options.apply) assertStopped(options.desktopExe);
     const before = await regularFile(manifestPath);

@@ -1,6 +1,6 @@
 # 从旧安装名迁移到统一名称
 
-0.4.2 起，GitHub 仓库、npm 包和市场显示名统一为 **`dsh-cuigengji-plugin`**，界面仍显示“催更姬”。旧安装包名 `dsh-cuigengji` 仅用于识别历史安装。
+0.4.2 起，npm 包名为 **`dsh-cuigengji-plugin`**。GitHub 仓库和市场链接名为 `mistnest/dsh-cuigengji-plugin`，界面仍显示“催更姬”。旧安装包名 `dsh-cuigengji` 仅用于识别历史安装。
 
 这是一次安装身份转换，不搬动小说。内部条目 ID `cuigengji`、工具名、会话绑定、资源地址、浏览器草稿、环境变量和默认工作数据目录保留。不能把 `%LOCALAPPDATA%/cuigengji` 重命名为包名；自定义 `dataRoot` 同样保留。
 
@@ -15,10 +15,10 @@
 通过 DSH 原生工具安装精确版本，使用 `enabled:false`：
 
 ```json
-{"action":"install_bundle","target":"https://github.com/mistnest/dsh-cuigengji-plugin/releases/download/v0.5.1/dsh-cuigengji-plugin-0.5.1.tgz","enabled":false}
+{"action":"install_bundle","target":"dsh-cuigengji-plugin@0.7.2","enabled":false}
 ```
 
-npm 发布并验证后，`target` 也可使用 `dsh-cuigengji-plugin@0.5.1`。读取真实安装返回，确认新包已落盘。安装失败时旧包继续保留，停止后续步骤。
+也可以把 `target` 换成 [Release 成品包](https://github.com/mistnest/dsh-cuigengji-plugin/releases/download/v0.7.2/dsh-cuigengji-plugin-0.7.2.tgz) 的下载地址。读取真实安装返回，确认新包已落盘。安装失败时旧包继续保留，停止后续步骤。
 
 ### 2. 正常退出后，运行名称迁移工具
 
@@ -26,6 +26,7 @@ npm 发布并验证后，`target` 也可使用 `dsh-cuigengji-plugin@0.5.1`。�
 
 ```powershell
 $taskDesktopExe = 'C:\你的DSH安装目录\DeepSeek Harness.exe'
+$env:DSH_DESKTOP_NODE_EXECUTABLE = $taskDesktopExe
 $taskDshHome = Join-Path $env:USERPROFILE '.dsh'
 $taskProfile = Join-Path $taskDshHome 'profiles\desktop'
 $taskNode = Join-Path (Split-Path -Parent $taskDesktopExe) 'resources\runtime\bin\node.cmd'
@@ -51,7 +52,7 @@ DSH 内的 Agent 需要在退出前准备后台维护任务。工具可加 `--wa
 
 ### 3. 从原入口重新打开，核对作品
 
-从用户原来的快捷方式启动 DSH。确认仅新包被启用，工具调用和前端入口各只有一份；再按[更新与数据迁移](upgrade.md)调用 `cuigengji_maintenance` 的 `status` / `verify`，核对 `0.5.1`、原数据根和升级前作品 ID。只有就绪且完整性验证通过才报告完成。
+从用户原来的快捷方式启动 DSH。确认仅新包被启用，工具调用和前端入口各只有一份。再按[更新与数据迁移](upgrade.md)调用 `cuigengji_maintenance` 的 `status` / `verify`，核对 `0.7.2`、原数据根和升级前作品 ID。只有就绪且完整性验证通过才报告完成。
 
 ### 4. 清理旧依赖
 

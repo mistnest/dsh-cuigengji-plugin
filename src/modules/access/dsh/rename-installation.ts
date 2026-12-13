@@ -1,16 +1,30 @@
 /** Offline, one-time installation rename. It never opens a novel data root. */
 import {createHash, randomUUID} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {lstat, mkdir, readFile, realpath, writeFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {dirname, isAbsolute, join, resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {withFileLock, writeFileAtomic} from '@deepseek-ai/dsh-atomic-write';
 import {PACKAGE_NAME, LEGACY_PACKAGE_NAME, renamedBundles, renamedPatch} from './package-identity.ts';
 import {queryDesktopProcesses} from './desktop-processes.ts';
 
 type FileChange = {path: string; before: string; after: string};
 export interface RenameOptions {profile: string; home?: string; apply?: boolean; desktopExe?: string}
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+
+// Desktop profiles normally leave peers to DSH's loader. An offline rename
+// runs outside that loader, so use the running desktop's own lock protocol.
+async function atomicWriter(): Promise<typeof import('@deepseek-ai/dsh-atomic-write')> {
+  if (process.versions.electron) {
+    const anchor = join(dirname(process.execPath), 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/package.json');
+    if (existsSync(anchor)) {
+      const entry = createRequire(anchor).resolve('@deepseek-ai/dsh-atomic-write');
+      return import(pathToFileURL(entry).href);
+    }
+  }
+  return import('@deepseek-ai/dsh-atomic-write');
+}
 
 async function regularFile(path: string, optional = false) {
   const stat = await lstat(path).catch(error => {
@@ -38,6 +52,7 @@ export async function renameInstallation(options: RenameOptions, assertStopped =
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Profile must be an ordinary existing directory');
   if (options.home && !isAbsolute(options.home)) throw new Error('--home must be an absolute DSH home path');
   if (options.apply) assertStopped(options.desktopExe);
+  const {withFileLock, writeFileAtomic} = await atomicWriter();
   return withFileLock(manifestPath, async () => {
     if (options.apply) assertStopped(options.desktopExe);
     const before = (await regularFile(manifestPath))!;
