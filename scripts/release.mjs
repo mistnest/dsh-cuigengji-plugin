@@ -47,10 +47,27 @@ async function run(bin,args,{inherit=false,timeout=900000,quiet=false,input}={})
     });
   });
 }
-const git=(...args)=>run('git',args,{quiet:true}).then(text=>text.trim());
-const gh=(...args)=>run('gh',[...args,'--repo',REPOSITORY],{quiet:true});
+const TRANSIENT_NET=/(?:EOF|unexpected eof|connection reset|ECONNRESET|TLS handshake|SSL\/TLS|schannel:|Recv failure|ETIMEDOUT|timed out)/i;
+const retryNetwork=async(task,attempts=8)=>{
+  for (let i=1;;i++) {
+    try {return await task();}
+    catch(error) {
+      if (i>=attempts || !TRANSIENT_NET.test(String(error?.message||error))) throw error;
+      await new Promise(done=>setTimeout(done,Math.min(i*1500,6000)));
+    }
+  }
+};
+const isReadOnlyGH=args=>args[0]==='api'?!args.includes('--method'):['list','view','download'].includes(args[1]);
+const git=(...args)=>{
+  const call=()=>run('git',args,{quiet:true}).then(text=>text.trim());
+  return args[0]==='ls-remote'?retryNetwork(call):call();
+};
+const gh=(...args)=>{
+  const call=()=>run('gh',[...args,'--repo',REPOSITORY],{quiet:true});
+  return isReadOnlyGH(args)?retryNetwork(call):call();
+};
 const jsonGH=async(...args)=>JSON.parse(await gh(...args));
-const api=async(path,...args)=>JSON.parse(await run('gh',['api',path,...args],{quiet:true}));
+const api=async(path,...args)=>JSON.parse(await retryNetwork(()=>run('gh',['api',path,...args],{quiet:true})));
 const exists=async path=>access(path).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
 const save=async()=>{await mkdir(dir,{recursive:true}); await writeFile(stateFile+'.tmp',JSON.stringify(state,null,2)+'\n'); await rename(stateFile+'.tmp',stateFile);};
 
@@ -65,7 +82,7 @@ async function remoteRelease() {
   return rows.some(row=>row.tagName===release.tag)?jsonGH('release','view',release.tag,'--json','tagName,isDraft,isPrerelease,assets,url'):null;
 }
 async function enabled() {
-  const rows=JSON.parse(await run('gh',['variable','list','--repo',REPOSITORY,'--json','name,value'],{quiet:true}));
+  const rows=JSON.parse(await retryNetwork(()=>run('gh',['variable','list','--repo',REPOSITORY,'--json','name,value'],{quiet:true})));
   return rows.some(row=>row.name==='NPM_TRUSTED_PUBLISHING_ENABLED' && row.value==='true');
 }
 async function prepared() {
@@ -202,7 +219,7 @@ async function publish() {
   const githubOnly=has('--github-only');
   assert.ok(githubOnly||await enabled(),'npm trusted publishing is not enabled. Run release trust once, or explicitly use --github-only and report npm as pending');
   // Push without force. Local and remote tag identities are checked before reuse.
-  await run('git',['push','origin','HEAD:refs/heads/main']);
+  await retryNetwork(()=>run('git',['push','origin','HEAD:refs/heads/main']));
   state.checks.githubCI=await waitWorkflow('check.yml'); await save();
   const remoteTag=(await git('ls-remote','--tags','origin',`refs/tags/${release.tag}`,`refs/tags/${release.tag}^{}`)).split(/\r?\n/).filter(Boolean);
   if (remoteTag.length) {
@@ -212,7 +229,7 @@ async function publish() {
     const localTags=(await git('tag','--list',release.tag));
     if (localTags) assert.equal(await git('rev-list','-n','1',release.tag),state.sourceCommit,'Local release tag points to another commit');
     else await git('tag',release.tag,state.sourceCommit);
-    await run('git',['push','origin',`refs/tags/${release.tag}`]);
+    await retryNetwork(()=>run('git',['push','origin',`refs/tags/${release.tag}`]));
   }
   let remote=await remoteRelease();
   if (!remote) {
@@ -233,7 +250,7 @@ async function publish() {
 
 async function syncMarket() {
   // Only update the existing, user-authorized submission; don't create comments or new PRs.
-  const pr=JSON.parse(await run('gh',['pr','view',String(MARKET.pr),'--repo',MARKET.upstream,'--json','state,url,headRefName,headRepositoryOwner'],{quiet:true}));
+  const pr=JSON.parse(await retryNetwork(()=>run('gh',['pr','view',String(MARKET.pr),'--repo',MARKET.upstream,'--json','state,url,headRefName,headRepositoryOwner'],{quiet:true})));
   state.market={submission:pr.url,state:pr.state,publicInstallVerified:false};
   if (pr.state!=='OPEN') {state.market.nextStep='Check the public catalog and prepare a separate entry update if needed'; await save(); return;}
   assert.equal(pr.headRefName,MARKET.branch); assert.equal(pr.headRepositoryOwner.login,'mistnest');
@@ -283,7 +300,7 @@ async function status() {
   const meta=await responseJSON(`${REGISTRY}/${PACKAGE}`);
   const exact=await responseJSON(`${REGISTRY}/${PACKAGE}/${release.version}`);
   const local=await exists(stateFile)?JSON.parse(await readFile(stateFile,'utf8')):null;
-  const pr=JSON.parse(await run('gh',['pr','view',String(MARKET.pr),'--repo',MARKET.upstream,'--json','state,url'],{quiet:true}));
+  const pr=JSON.parse(await retryNetwork(()=>run('gh',['pr','view',String(MARKET.pr),'--repo',MARKET.upstream,'--json','state,url'],{quiet:true})));
   const exactVersionExists=exact?.version===release.version;
   const next=local?.complete && exactVersionExists ? (pr.state==='OPEN'?'Core channels verified; marketplace submission is waiting for upstream review':'Check market availability; increment the version before the next release')
     : !local?.checks?.prepared ? (src.clean?'prepare the committed version with a desktop executable':'commit version, changelog and generated outputs before prepare')
