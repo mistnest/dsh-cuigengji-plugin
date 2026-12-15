@@ -1,8 +1,9 @@
+import { defaultHistoryPolicy } from "../cleanup/policy.js";
 import { imageCardSize } from "../cards/image-types.js";
 import { layoutSettings } from "../cards/layout.js";
 import { cas, fail, get, own, text, touch } from "../operations/records.js";
 import { appendMemoryVersion, ensureMemoryVersions, nodePosition } from "./records.js";
-function applyLayout(novel, args, actor) {
+function applyLayout(novel, args, actor, policy) {
   const { positions } = args;
   const folders = args.folders ?? [];
   if (!Array.isArray(positions) || !Array.isArray(folders) || !positions.length && !folders.length || positions.length + folders.length > 200) {
@@ -31,7 +32,7 @@ function applyLayout(novel, args, actor) {
     ensureMemoryVersions(node, actor);
     node.position = position;
     touch(node);
-    appendMemoryVersion(node, actor, "\u8C03\u6574\u8BBE\u5B9A\u4F4D\u7F6E");
+    appendMemoryVersion(node, actor, "\u8C03\u6574\u8BBE\u5B9A\u4F4D\u7F6E", policy);
   }
   for (const { folder, position } of folderChanges) {
     folder.position = position;
@@ -42,8 +43,8 @@ function applyLayout(novel, args, actor) {
     ({ id, revision, position }) => ({ id, revision, position })
   );
 }
-async function settingLayout(novel, action, args, actor) {
-  if (action === "graph.layout") return applyLayout(novel, args, actor);
+async function settingLayout(novel, action, args, actor, policy = defaultHistoryPolicy) {
+  if (action === "graph.layout") return applyLayout(novel, args, actor, policy);
   if (action === "graph.arrange") text(args.requestId, "requestId");
   const nodes = Object.fromEntries(
     Object.entries(novel.nodes).map(([id, node]) => [
@@ -69,7 +70,8 @@ async function settingLayout(novel, action, args, actor) {
         expectedRevision: novel.memoryGroups[groupId].revision
       }))
     },
-    actor
+    actor,
+    policy
   );
 }
 export {

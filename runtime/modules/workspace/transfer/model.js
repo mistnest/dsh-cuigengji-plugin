@@ -44,7 +44,8 @@ function catalogBook(novel) {
     memory: active(n.nodes).map(({ id, name, type, groupId, pageId, summary }) => ({ id, name, type, groupId: groupId ?? null, pageId: pageId ?? null, summary })),
     memoryPages: [{ id: null, name: "\u8BBE\u5B9A\u603B\u89C8" }, ...Object.values(n.memoryPages || {}).map(({ id, name }) => ({ id, name }))],
     pages,
-    preset: n.preset ? { name: n.preset.name, blocks: n.preset.blocks.length } : null
+    preset: n.preset ? { name: n.preset.name, blocks: n.preset.blocks.length } : null,
+    hasCreativeMemory: typeof n.creativeMemory === "string"
   };
 }
 const catalog = (projects) => ({ books: projects.map(catalogBook) });
@@ -60,7 +61,7 @@ function counts(projects) {
       result.beats += active(board.nodes).length;
       result.decorations += active(board.decorations).length;
     }
-    result.presets += n.preset ? 1 : 0;
+    result.presets += n.preset || typeof n.creativeMemory === "string" && n.creativeMemory.trim() ? 1 : 0;
   }
   return result;
 }

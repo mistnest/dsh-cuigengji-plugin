@@ -2,6 +2,7 @@
 // This test never sends a chat message or calls a model provider.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
+import {realpathSync} from 'node:fs';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
@@ -16,7 +17,7 @@ const argv=process.argv.slice(2),arg=name=>argv[argv.indexOf(name)+1];
 assert.ok((argv.includes('--desktop-exe')!==argv.includes('--cli'))&&argv.includes('--package'),'(--desktop-exe <exe> | --cli <bin.js> --pnpm <pnpm.mjs>) --package <tgz> [--report <json>]');
 const cliMode=argv.includes('--cli');
 const exe=cliMode?process.execPath:resolve(arg('--desktop-exe')),archive=resolve(arg('--package'));
-const hostCli=cliMode?resolve(arg('--cli')):join(dirname(exe),'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js');
+const hostCli=cliMode?realpathSync(resolve(arg('--cli'))):join(dirname(exe),'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js');
 const hostAnchor=cliMode?resolve(dirname(hostCli),'../package.json'):undefined;
 if(cliMode)assert.ok(argv.includes('--pnpm'),'CLI acceptance needs an explicit pnpm.mjs from a trusted runtime');
 const manifest=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));

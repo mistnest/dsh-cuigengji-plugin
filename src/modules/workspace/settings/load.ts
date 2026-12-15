@@ -44,7 +44,7 @@ export async function loadSettingRecords(novel: Row, action: string, args: Row, 
       }
     }
   }
-  if (['graph.get', 'graph.update', 'graph.delete', 'graph.restore', 'graph.history', 'graph.continue', 'graph.directory.move'].includes(action)) {
+  if (['graph.get', 'graph.update', 'graph.delete', 'graph.restore', 'graph.history', 'graph.version.pin', 'graph.version.pin', 'graph.continue', 'graph.directory.move'].includes(action)) {
     nodeIds.add(args.nodeId);
   }
   if (['graph.duplicate', 'graph.remove'].includes(action) && Array.isArray(args.members)) {
@@ -65,7 +65,7 @@ export async function loadSettingRecords(novel: Row, action: string, args: Row, 
 
   for (const id of nodeIds) await read.node(id);
   if (affectsSources.has(action) || [
-    'graph.workspace.ensure', 'graph.update', 'graph.updateMany', 'graph.delete', 'graph.remove', 'graph.restore', 'graph.history',
+    'graph.workspace.ensure', 'graph.update', 'graph.updateMany', 'graph.delete', 'graph.remove', 'graph.restore', 'graph.history', 'graph.version.pin',
     'graph.layout', 'graph.arrange', 'graph.move', 'graph.directory.move', 'graph.group.create', 'graph.group.delete',
   ].includes(action)) {
     for (const id of nodeIds) await read.nodeHistory(id);

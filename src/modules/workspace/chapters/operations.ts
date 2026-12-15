@@ -19,6 +19,7 @@ export const manuscriptOperations = [
   ], 'cuigengji_project'),
   ...defineOperations('manuscript', [
     write('chapter.move'),
+    write('chapter.version.pin'),
     read('chapter.find'),
     write('chapter.replace'),
   ]),

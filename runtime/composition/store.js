@@ -1,3 +1,7 @@
+import { publish } from "../platform/files/storage-head.js";
+import { readTraces } from "../modules/library/records/read-traces.js";
+import { historyPolicyPath, readHistoryPolicy } from "../modules/library/records/history-policy.js";
+import { historyPolicy } from "../modules/workspace/cleanup/policy.js";
 import { exists } from "../modules/library/upgrade/backup.js";
 import { readPlanningSnapshot, readDecorations } from "../modules/workspace/planning/overview.js";
 import { checkOccupancy, stageRun, retireRun } from "../modules/library/transactions/run-occupancy.js";
@@ -118,12 +122,30 @@ class Store extends ProjectStore {
     return { binding, guidanceEnabled, preset: binding && guidanceEnabled ? await this.execute(state, "preset.read", {}, actor, changes) : null };
   }
   async dispatch(action, args = {}, actor = {}, beforeExecute) {
+    if (action === "settings.get") return readHistoryPolicy(this.root);
     if (action === "workbench.view" && actor.kind === "human") return this.workbenchView(args, actor);
     return isReadAction(action) ? this.dispatchQuery(action, args, actor, beforeExecute) : this.dispatchCommand(action, args, actor, beforeExecute);
   }
   async dispatchQuery(action, args = {}, actor = {}, guard) {
     if (!isReadAction(action)) fail("INVALID_INPUT", "\u67E5\u8BE2\u53EA\u63A5\u53D7\u8BFB\u53D6\u64CD\u4F5C");
     validateWorkspaceOperation(action, args, actor);
+    if (action === "context.readTrace") {
+      const limit = args.limit ?? 20;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) fail("INVALID_INPUT", "\u8F6E\u6B21\u6570\u91CF\u5FC5\u987B\u5728 1 \u5230 20 \u4E4B\u95F4");
+      const binding = args.novelId ? null : await this.readSessionBinding(actor.sessionId);
+      const novelId = args.novelId || binding?.novelId;
+      if (!novelId) return { rounds: [], activeSettings: 0 };
+      const [rounds, settings] = await Promise.all([
+        readTraces(this.root).read(novelId, limit),
+        this.dispatchQuery("graph.list", { novelId }, actor)
+      ]);
+      const active = settings.filter((node) => node.status === "active" && !node.deleted).map(({ id, name }) => ({ id, name }));
+      return { activeSettings: active.length, rounds: rounds.map((round) => {
+        const read = new Set(round.items.filter((item) => item.kind === "setting").map((item) => item.entityId));
+        const unreadSettings = active.filter((node) => !read.has(node.id));
+        return { ...round, settingsRead: active.length - unreadSettings.length, unreadSettings };
+      }) };
+    }
     if (action === "activity.today" || action === "activity.stats") {
       const state = await this.readActivity(action, args);
       if (state) {
@@ -187,6 +209,15 @@ class Store extends ProjectStore {
   }
   dispatchCommand(action, args, actor, guard, finish, run) {
     const attachments = /* @__PURE__ */ new Map();
+    if (action === "historyPolicy.set") {
+      validateWorkspaceOperation(action, args, actor);
+      return this.withLock(async () => {
+        await this.transaction.recover();
+        const policy = historyPolicy(args, await readHistoryPolicy(this.root));
+        await publish(historyPolicyPath(this.root), JSON.stringify(policy));
+        return policy;
+      });
+    }
     return runWorkspaceTransaction(this, workspaceCommand(this, action, args, actor, async (state) => {
       await checkOccupancy(this.root, action, args, actor, state);
       guard?.(state);
@@ -208,7 +239,7 @@ class Store extends ProjectStore {
     } : void 0);
   }
   execute(state, action, args, actor, captures) {
-    return executeOperation(state, action, args, actor, {
+    const dependencies = {
       readPreset: (novel, input, reader, chapterId) => readSessionPreset(novel, input, reader, chapterId, {
         loadSnapshot: (novelId, sessionId) => this.loadPresetForRead(state, novelId, sessionId),
         saveSnapshot: async (path, value) => {
@@ -218,7 +249,10 @@ class Store extends ProjectStore {
         }
       }),
       validateProject: (novel) => this.validateProject(novel)
-    });
+    };
+    if (!isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action))
+      return readHistoryPolicy(this.root).then((policy) => executeOperation(state, action, args, actor, dependencies, policy));
+    return executeOperation(state, action, args, actor, dependencies);
   }
 }
 var store_default = Store;

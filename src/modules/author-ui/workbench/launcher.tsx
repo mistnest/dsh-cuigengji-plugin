@@ -54,7 +54,13 @@ export function Launcher({wide,useNovelSession,useNovelWorkspaces,useSessions,op
   const [choosing,setChoosing]=useState(false), [workspace,setWorkspace]=useState('');
   const [pending,setPending]=useState<string|null>(null), [busy,setBusy]=useState(false), [error,setError]=useState('');
   const dialog=useRef<HTMLDialogElement>(null), trigger=useRef<HTMLButtonElement>(null);
-  useEffect(()=>{if(choosing)dialog.current?.showModal();},[choosing,botFooter]);
+  useEffect(()=>{if(choosing&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[choosing,botFooter]);
+  useEffect(()=>{
+    if(!choosing)return;
+    const fallback=openLibrary?'@cuigengji-library':workspaces.items[0]?.workspaceId||'';
+    const valid=workspace==='@cuigengji-library'?Boolean(openLibrary):workspaces.items.some(w=>w.workspaceId===workspace);
+    if(fallback&&(!workspace||!valid))setWorkspace(fallback);
+  },[choosing,openLibrary,workspaces.items,workspace]);
   useEffect(()=>{
     if(!pending||!mounted)return;
     setPending(null);

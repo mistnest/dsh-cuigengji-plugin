@@ -23,7 +23,17 @@ function positionTreeMenu(menu:HTMLDetailsElement){
 }
 function TreeGroupMenu({name,children,root=false,restoreFocus}:{name:string;children:React.ReactNode;root?:boolean;restoreFocus?:()=>void}) {
   const ref=useRef<HTMLDetailsElement>(null),[open,setOpen]=useState(false);
-  useEffect(()=>{if(!open)return;const close=(event:Event)=>{const menu=ref.current;if(menu?.open&&!menu.contains(event.target as Node))menu.open=false;};window.addEventListener('pointerdown',close);window.addEventListener('scroll',close,true);window.addEventListener('resize',close);return()=>{window.removeEventListener('pointerdown',close);window.removeEventListener('scroll',close,true);window.removeEventListener('resize',close);};},[open]);
+  useEffect(()=>{
+    const sidebar=ref.current?.closest<HTMLElement>('.workspace-sidebar');
+    if(sidebar)sidebar.toggleAttribute('data-menu-open',open);
+    if(!open)return;
+    const close=(event:Event)=>{const menu=ref.current;if(menu?.open&&!menu.contains(event.target as Node))menu.open=false;};
+    window.addEventListener('pointerdown',close);window.addEventListener('scroll',close,true);window.addEventListener('resize',close);
+    return()=>{
+      window.removeEventListener('pointerdown',close);window.removeEventListener('scroll',close,true);window.removeEventListener('resize',close);
+      if(sidebar&&!sidebar.querySelector('.tree-group-menu[open]'))sidebar.removeAttribute('data-menu-open');
+    };
+  },[open]);
   return <details ref={ref} className={`menu tree-group-menu${root?' tree-root-menu':''}`} onToggle={event=>{
     const menu=event.currentTarget;setOpen(menu.open);positionTreeMenu(menu);
   }} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();ref.current!.open=false;if(restoreFocus)restoreFocus();else ref.current!.querySelector('summary')?.focus();}if(!(event.target as HTMLElement).closest('select')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();event.stopPropagation();const buttons=[...ref.current!.querySelectorAll<HTMLButtonElement>('.menu-panel button:not(:disabled)')],index=buttons.indexOf(document.activeElement as HTMLButtonElement);buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();}}} onClick={event=>{if((event.target as HTMLElement).closest('.menu-panel button:not(:disabled)'))ref.current!.open=false;}}><summary aria-label={`管理文件夹 ${name}`} title={`管理文件夹 ${name}`} onClick={()=>{
@@ -94,7 +104,7 @@ export function TreeGroups({groups,allGroups=groups,actions,directory:source,que
     <button disabled={busy} onClick={()=>void actions.rename(group)}>重命名</button>
     <button disabled={busy} onClick={()=>void actions.describe(group)}>编辑描述</button>
     <label className="tree-group-destination">移动到<select aria-label={`移动文件夹 ${group.name}`} disabled={busy} value={group.parentId||''} onChange={event=>void actions.move(group,event.target.value||null)}><option value="">根目录</option>{groupRows(allGroups).filter(row=>!excluded.has(row.group.id)).map(({group,label})=><option key={group.id} value={group.id}>{label}</option>)}</select></label>
-    <button className="danger" disabled={busy} onClick={()=>void actions.remove(group)}>删除文件夹</button>
+    <button className="danger" disabled={busy} onClick={()=>void actions.remove(group)}>解散文件夹</button>
   </TreeGroupMenu>;};
   const children=new Map<string|null,GroupItem[]>();for(const group of groups){const parent=group.parentId||null,peers=children.get(parent)||[];peers.push(group);children.set(parent,peers);}
   const revealPath=new Set(groupTrail(groups,actions.revealId).map(group=>group.id));

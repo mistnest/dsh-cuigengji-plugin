@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { AtomicStore } from "../../../platform/files/atomic-store.js";
 import { parseJsonFile } from "../../../platform/files/json-file.js";
 import { QUERY_CAPABILITIES, READER_MODULES, queryAllowed } from "../../workspace/queries/catalog.js";
+import { readTraces } from "../../library/records/read-traces.js";
 import { errorInfo } from "../../../platform/errors.js";
 import { grantLevels, parseLevels } from "./permissions.js";
 import { grantWrites } from "./writes.js";
@@ -331,6 +332,13 @@ class ExternalAccess {
       await this.log(profile, reader?.id, action, args, void 0, failure, started);
       throw failure;
     }
+    readTraces(profile.libraryRoot).record(
+      action,
+      result?.novelId || args.novelId,
+      "\u5916\u90E8 MCP \xB7 " + profile.name,
+      reader.id,
+      result
+    );
     return result;
   }
   async write(profile, body) {

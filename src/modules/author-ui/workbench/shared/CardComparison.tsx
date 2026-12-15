@@ -10,7 +10,9 @@ import {CleanupDialog,HistoryCleanupMenu} from './CleanupDialog.tsx';
 import type {CleanupFilter} from '../../../workspace/cleanup/types.ts';
 
 type Card=Record<string,any>&{id:string;revision:number};
-type Version=Card&{kind:string;reason?:string;content?:string;timestamp?:string;updatedAt?:string;actor?:{kind?:string}};
+import {HistoryVersionControl,historyVersionLabel} from './HistoryVersionControl.tsx';
+import type {HistoryMetadata} from '../../../workspace/cleanup/policy.ts';
+type Version=Pick<HistoryMetadata,'pinned'|'milestone'>&Card&{kind:string;reason?:string;content?:string;timestamp?:string;updatedAt?:string;actor?:{kind?:string}};
 const labels:Record<string,string>={title:'标题',name:'名称',summary:'摘要',content:'正文',type:'类型',scope:'范围',status:'状态',threads:'故事线',chapterRefs:'正文引用',memoryRefs:'关联设定',storyTime:'适用阶段',factType:'事实属性',sources:'正文来源',aliases:'别名',knownBy:'知情人物',dependsOn:'依赖设定'};
 const names:Record<string,string>={character_card:'角色卡',world_entry:'世界书',world_book:'世界书',idea:'讨论中',selected:'准备采用',written:'已写入正文',dropped:'暂不采用',long:'长期',phase:'阶段',near:'近期',unspecified:'未指定',active:'使用中',stale:'待核对',unconfirmed:'待讨论',retired:'已停用',fact:'事实',belief:'角色认知',misunderstanding:'误解',plan:'计划'};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
@@ -37,7 +39,7 @@ export function CardComparison({call,novelId,kind,draft,dirty,busy,close,restore
   const [cleanup,setCleanup]=useState<CleanupFilter|null>(null),[historyEpoch,setHistoryEpoch]=useState(0);
   const history=useResource(async()=>({epoch:historyEpoch,items:await readCardVersions(call,kind,novelId,draft.id)}),[call,kind,novelId,draft.id,draft.revision,historyEpoch]);
   const loaded=history.value as {epoch:number;items:Version[]}|null;
-  const versions=useMemo(()=>(loaded?.epoch===historyEpoch?loaded.items:[]).filter(v=>!['layout','organization'].includes(v.kind)).sort((a,b)=>b.revision-a.revision),[history.value,historyEpoch]);
+  const versions=useMemo(()=>(loaded?.epoch===historyEpoch?loaded.items:[]).filter(v=>v.milestone||v.pinned||!['layout','organization'].includes(v.kind)).sort((a,b)=>b.revision-a.revision),[history.value,historyEpoch]);
   useEffect(()=>{
     if(!versions.length||selected!==null&&versions.some(v=>v.revision===selected))return;
     const prior=versions.find(v=>dirty?v.revision<=draft.revision:v.revision<draft.revision);
@@ -64,7 +66,10 @@ export function CardComparison({call,novelId,kind,draft,dirty,busy,close,restore
   const untouched=Boolean(before)&&same&&versions.length<=1&&!dirty;
   return <section ref={root} className="card-comparison prose-comparison" aria-label="卡片改动对比" data-layout={narrow?'inline':layout}>
     <header className="card-comparison-head"><div><small>改动对比</small><strong title={draft.title||draft.name}>{draft.title||draft.name}</strong></div><button type="button" onClick={close}>返回内容</button></header>
-    <div className="card-comparison-tools"><label>历史版本<select aria-label="对照卡片版本" value={selected??''} onChange={event=>setSelected(Number(event.target.value))}><option value="" disabled>选择版本</option>{versions.map(version=><option value={version.revision} key={version.revision}>v{version.revision} · {version.actor?.kind==='agent'?'AI':'作者'}{version.reason?` · ${version.reason}`:''}</option>)}</select></label><span className="card-comparison-current">→ {dirty?'当前草稿':`当前 v${draft.revision}`}</span><div className="chapter-diff-modes"><button type="button" aria-pressed={!narrow&&layout==='side'} disabled={narrow} onClick={()=>setLayout('side')}>并排</button><button type="button" aria-pressed={narrow||layout==='inline'} onClick={()=>setLayout('inline')}>行内</button></div><HistoryCleanupMenu disabled={busy||dirty||history.loading} selected={selected} current={draft.revision} open={setCleanup}/></div>
+    <div className="card-comparison-tools"><label>历史版本<select aria-label="对照卡片版本" value={selected??''} onChange={event=>setSelected(Number(event.target.value))}><option value="" disabled>选择版本</option>{versions.map(version=><option value={version.revision} key={version.revision}>{historyVersionLabel(version)}</option>)}</select></label><HistoryVersionControl version={versions.find(v=>v.revision===selected)} pin={kind==='memory'?async pinned=>{
+      await call('graph.version.pin',{novelId,nodeId:draft.id,revision:selected,pinned});
+      setHistoryEpoch(n=>n+1);
+    }:undefined}/><span className="card-comparison-current">→ {dirty?'当前草稿':`当前 v${draft.revision}`}</span><div className="chapter-diff-modes"><button type="button" aria-pressed={!narrow&&layout==='side'} disabled={narrow} onClick={()=>setLayout('side')}>并排</button><button type="button" aria-pressed={narrow||layout==='inline'} onClick={()=>setLayout('inline')}>行内</button></div><HistoryCleanupMenu disabled={busy||dirty||history.loading} selected={selected} current={draft.revision} open={setCleanup}/></div>
     <div className="card-diff-navigation"><div><button type="button" aria-label="上一处改动" disabled={!changes} onClick={()=>move(-1)}>↑</button><span role="status">{changes?`第 ${Math.min(change+1,changes)} / ${changes} 处改动`:'无内容改动'}</span><button type="button" aria-label="下一处改动" disabled={!changes} onClick={()=>move(1)}>↓</button></div><span className="chapter-diff-legend"><span>− 删除</span><span>＋ 新增</span></span></div>
     <div className="card-diff-scroll"><ResourceState resource={history}><ResourceState resource={body}>
       {untouched&&<p className="empty">这张卡片还没有历史改动。</p>}

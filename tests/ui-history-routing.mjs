@@ -12,6 +12,8 @@ try {
   const {url}=await new Promise((resolve,reject)=>{let output='',errors='';const timer=setTimeout(()=>reject(Error(errors||'Preview timeout')),25000);host.stderr.on('data',c=>errors+=c);host.once('exit',()=>{clearTimeout(timer);reject(Error(errors));});host.stdout.on('data',c=>{output+=c;const line=output.split('\n').find(l=>l.startsWith('{'));if(line){clearTimeout(timer);resolve(JSON.parse(line));}});});
   const call=async(action,args={})=>{const r=await fetch(new URL('/dispatch',url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,args})});if(!r.ok)throw Error(await r.text());return r.json();};
   const novelId=(await call('novel.list'))[0].id;
+  // This routing fixture needs all intentionally distinct snapshots.
+  await call('historyPolicy.set',{coalesceMinutes:0,maxVersions:50});
   const original='# 最初的约定\n\n她还不知道来信出自谁手。\n\n- 一封缺页的信\n- 一段尚未证实的往事';
   const latest='# 选择与代价\n\n她已经查明寄信人，但还没有告诉同行的人。\n\n## 当前动机\n\n保护同行者，同时调查旧港失踪的账本。\n\n> 等天亮了，再说给你听。\n\n- 知道：账本曾被调包\n- 未知：谁在暗中传递消息';
   const node=await call('graph.create',{novelId,type:'character_card',name:'林舟',summary:'旧港来信的收件人',content:original,position:{x:60,y:60}});
@@ -31,7 +33,7 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/dispatch',async route=>{
     const {action,args={}}=route.request().postDataJSON();
-    if(action===pollAction){pollStarted=true;await new Promise(r=>setTimeout(r,600));}
+    if(action==='workbench.view'&&args.view===pollAction){pollStarted=true;await new Promise(r=>setTimeout(r,600));}
     if(action==='graph.history'){
       historyReads.push(args);
       if(args.includeContent&&args.revision===failRevision){failRevision=null;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'模拟单版读取失败'})});return;}
@@ -40,7 +42,7 @@ try {
     await route.continue();
   });
   await page.goto(url);
-  for(const [kind,action,id] of [['规划','planning.list',planning.mapping.a],['设定','graph.list',node.id]]){
+  for(const [kind,action,id] of [['规划','planning',planning.mapping.a],['设定','settings',node.id]]){
     await page.getByRole('button',{name:kind,exact:true}).click();await showOrganization(page);
     const entry=page.locator(`.directory-entry[data-entry-id="${id}"] button`);await expect(entry).toBeEnabled();const originalEntry=await entry.elementHandle();
     await page.evaluate(()=>{

@@ -4,6 +4,7 @@ import {loadManuscriptRecords, needsChapterIndex} from '../chapters/load.ts';
 import {loadPlanningRecords} from '../planning/load.ts';
 import {loadSettingIndexes, loadSettingRecords} from '../settings/load.ts';
 import {parseReadItems} from '../queries/batch-input.ts';
+import {indexedSettingHistories} from '../cleanup/history.ts';
 import {loadBatchRecords} from '../queries/batch.ts';
 
 async function loadContext(novel: Row, args: Row, binding: Row | undefined, read: BookReads) {
@@ -43,4 +44,21 @@ export async function loadBookOperation(novel: Row, action: string, args: Row, b
   if (action === 'context.get') await loadContext(novel, args, binding, read);
   await loadSettingRecords(novel, action, args, read);
   await loadPlanningRecords(novel, action, args, read);
+  if (['chapter.update', 'chapter.replace', 'chapter.restore', 'chapter.delete', 'chapter.move', 'volume.delete'].includes(action)) {
+    const needsReferences = Object.values<Row>(novel.chapters).some((chapter) => Array.isArray(chapter.versions) &&
+      (action === 'chapter.update' ? chapter.id === args.chapterId && chapter.versions.length > 1 : chapter.versions.length >= 30));
+    if (needsReferences) {
+      await read.memoryIndex();
+      const summaries = read.settingHistorySummaries?.();
+      if (summaries) indexedSettingHistories.set(novel, summaries);
+      for (const id of Object.keys(novel.nodes))
+        if (!summaries?.[id]) await read.nodeHistory(id, false);
+      await read.section('edges');
+      await read.section('variables');
+      await read.section('collaboration');
+      await read.section('collaborationProgress');
+      await read.board();
+      for (const transaction of novel.planning?.transactions ?? []) await read.planningTransaction(transaction.id);
+    }
+  }
 }

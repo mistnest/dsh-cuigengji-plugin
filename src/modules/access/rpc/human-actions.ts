@@ -22,6 +22,7 @@ export interface HumanServices {
   external?: Pick<ExternalAccess, 'status' | 'create' | 'update' | 'revoke' | 'records'>;
 }
 
+import {readHistoryPolicy} from '../../library/records/history-policy.ts';
 import { readFileSync } from 'node:fs';
 import { HUMAN_ACTIONS } from '../catalog/actions.ts';
 import { convertLegacyExport } from '../../workspace/transfer/formats/legacy.ts';
@@ -64,7 +65,7 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
       if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 512)) {
         throw invalid('sessionId 必须是有效的会话标识');
       }
-      if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
+      if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'historyPolicy.set', 'context.readTrace', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
         throw Object.assign(new Error('请选择一个 DSH 会话'), { code: 'SESSION_REQUIRED' });
       }
       if(rpcId && services.exportResponse && ['workspace.export','novel.export','transfer.export'].includes(action)){
@@ -72,7 +73,7 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
         return {ok:true,value:await services.exportResponse(services.dataRoot,action,args,{kind:'human',sessionId},rpcId,signal)};
       }
       if (action === 'settings.get') {
-        return { ok: true, value: { dataRoot:services.dataRoot,libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
+        return { ok: true, value: { dataRoot:services.dataRoot,historyPolicy:await readHistoryPolicy(services.dataRoot),libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
       }
       if(action.startsWith('library.')){
         if(!libraries)throw invalid('作品库管理服务未初始化');
@@ -123,7 +124,7 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
         return {ok: true, value: desktopPet ? await desktopPet.sync({...args, sessionId: sessionId || ''}) : {supported: false, available: false}};
       }
 
-      return { ok: true, value: await dispatch(action, args, { kind: 'human', sessionId }) };
+      return { ok: true, value: await dispatch(action, args, {kind:'human',sessionId,workbench:true}) };
     } catch (error) {
       return failure(error);
     }

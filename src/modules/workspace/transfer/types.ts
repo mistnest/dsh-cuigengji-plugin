@@ -3,6 +3,7 @@ export type {Entity, ChapterRef, Volume, ChapterVersion, Chapter, MemoryFields, 
 
 export type ContentKind = 'works' | 'chapters' | 'memory' | 'planning' | 'preset';
 export type ExportKind = ContentKind | 'workspace';
+export type ImportIntent = 'chapters' | 'memory' | 'planning' | 'creativeMemory' | 'preset';
 export type ExportFormat = 'package' | 'txt' | 'md';
 export interface Workspace {activity?: import('../activity/records.ts').ActivityState; schemaVersion: number; guidance?:Record<string,boolean>; novels: Record<string, Novel>; bindings: Record<string, Record<string, unknown>>; requests: Record<string, {signature: string; result?: unknown; timestamp?: string; novelId?: string; cleaned?: boolean}>}
 
@@ -22,6 +23,7 @@ export interface CatalogBook {
   memoryPages: {id:string|null;name:string}[];
   pages: {id: string | null; name: string; beats: number; decorations: number}[];
   preset: {name: string; blocks: number} | null;
+  hasCreativeMemory?: boolean;
 }
 export interface Catalog {books: CatalogBook[]; dataRoot?: string; bindings?: number}
 export interface PackagePayload {kind: ContentKind; projects: Novel[]; warnings: string[]}
@@ -29,7 +31,7 @@ export interface DataPackage {format: 'cuigengji-package'; version: 1; exportedA
 export interface TransferFile {name: string; text?: string; json?: unknown; pngBase64?: string}
 export interface ImportOptions {
   /** An entry-specific intent must survive inspection, preview and commit. */
-  intent?: 'preset';
+  intent?: ImportIntent;
   selection?: Selection; mode?: 'copy' | 'restore'; targetId?: string | null; title?: string;
   orderId?: string; presetPolicy?: 'append' | 'replace';
 }

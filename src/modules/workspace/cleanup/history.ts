@@ -21,11 +21,14 @@ const getNovel=(state:Workspace,id?:string):Row=>{
 
 /** Include references in retained history as well as current cards. Restoring a
  * surviving version must never silently recreate an invalid chapter pointer. */
-function chapterReferences(novel:Row,chapterId:string,revision?:number):CleanupReference[]{
+export const indexedSettingHistories = new WeakMap<Row, Record<string, Row[]>>();
+
+export function chapterReferences(novel:Row,chapterId:string,revision?:number):CleanupReference[]{
   const result:CleanupReference[]=[],seen=new Set<string>();
   const add=(ref:CleanupReference)=>{const key=JSON.stringify(ref);if(!seen.has(key)){seen.add(key);result.push(ref);}};
   const matches=(ref:Row)=>ref?.chapterId===chapterId&&(revision===undefined||ref.revision===revision);
-  for(const node of Object.values(novel.nodes||{}) as Row[])for(const snapshot of [node,...(node.versions||[])]){
+  const indexedHistories = indexedSettingHistories.get(novel);
+  for(const node of Object.values(novel.nodes||{}) as Row[])for(const snapshot of [node,...(node.versions||indexedHistories?.[node.id]||[])]){
     if((snapshot.sources||[]).some(matches))add({kind:'memory',id:node.id,title:node.name,revision:snapshot.revision,locatable:!node.deleted});
   }
   for(const edge of Object.values(novel.edges||{}) as Row[])if((edge.sources||[]).some(matches))add({kind:'relation',id:edge.id,title:edge.name||'人物关系'});
@@ -86,7 +89,8 @@ export function previewCleanup(state:Workspace,selection:CleanupSelection):Clean
         // Its last saved body still represents the current version.
         const isCurrent=v.revision===current.revision||selection.scope==='memory-history'&&index===0;
         const selected=filter.mode==='selected'?filter.revisions.includes(v.revision):filter.mode==='keep'?index>=filter.count:!!time&&new Date(time).getTime()<new Date(filter.date+'T00:00:00').getTime();
-        return{id:String(v.revision),title:`v${v.revision}`,revision:v.revision,time,selected,protected:isCurrent||refs.length>0,reason:isCurrent?'当前版本':refs.length?'仍被引用':undefined,references:refs};
+        const reason=v.pinned?'已固定':isCurrent?'当前版本':refs.length?'仍被引用':v.milestone?'里程碑':undefined;
+        return{id:String(v.revision),title:`v${v.revision}`,revision:v.revision,time,selected,protected:Boolean(reason),reason,references:refs};
       });
     }
   }
@@ -96,11 +100,11 @@ export function previewCleanup(state:Workspace,selection:CleanupSelection):Clean
 /** Explicitly remove both sides of every matching planning snapshot. Markers
  * carry identity only; the original body cannot be reconstructed by history,
  * batch revert, a later update, or a cache retry. Sibling changes survive. */
-function prunePlanning(novel:Row,nodeId:string,revisions:Set<number>){
+export function prunePlanning(novel:Row,nodeId:string,revisions:Set<number>,stamp=true){
   for(const transaction of novel.planning.transactions)for(const change of transaction.changes)if(change.collection==='nodes'&&change.id===nodeId){
     for(const side of ['before','after'])if(change[side]&&revisions.has(change[side].revision))change[side]={id:nodeId,revision:change[side].revision,pruned:true};
   }
-  novel.planning.sequence++;
+  if(stamp)novel.planning.sequence++;
 }
 
 export function applyCleanup(state:Workspace,selection:CleanupSelection,preview:CleanupPreview):void{

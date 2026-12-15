@@ -85,7 +85,7 @@ function compilePresentation(meta, report, args, sequence, root) {
     showBubble: false,
     ttl: 0,
     advanceOnClick: settings.advanceOnClick !== false,
-    customContent: !!entry && JSON.stringify(entry.lines) !== JSON.stringify(defaultCompanionSettings().bubbles[0].lines),
+    customContent: !!entry && (entries.length > 1 || JSON.stringify(entry.lines) !== JSON.stringify(defaultCompanionSettings().bubbles[0].lines)),
     bubbleName: entry?.name,
     summary: { tokens: report.total.tokens, cost: converted.toFixed(4), currency, unpriced: report.total.unpriced, date: report.to, calls: report.total.calls, input: report.total.input, output: report.total.output, cacheRead: report.total.cacheRead, cacheWrite: report.total.cacheWrite, costs: report.total.costs, balanceTotals, balanceCount: balances.length, balances: balances.slice(0, 8) },
     appearance: { scale: settings.scale, flipped: settings.flipped, snap: settings.snap, snapZones: settings.snapZones || (settings.snap === "custom" ? { unit: "percent", left: 12, right: 12, top: 0, bottom: 12 } : void 0), autoFlip: settings.autoFlip, rolePath: custom ? join(root, "assets", custom.file) : void 0, roleMime: custom?.mime, roleAssetId: custom?.id },

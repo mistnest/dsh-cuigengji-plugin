@@ -8,16 +8,23 @@ import {Icon} from '../../shared/icons.tsx';
 
 type Block = {identifier: string; name: string; content: string; enabled: boolean; role?: string; marker?: boolean; [key: string]: unknown};
 type PresetDocument = {name: string; enabled: boolean; blocks: Block[]; revision: number; raw?: unknown; importFormat?: string; warnings?: string[]; [key: string]: unknown};
-type Props = BackProps & {call: Call; novelId: string; run: Run; busy: boolean; onTransfer: (value: import('../../../../workspace/transfer/types.ts').TransferShortcut) => void};
+type Props = BackProps & {call: Call; novelId: string; run: Run; busy: boolean; tick?: number; onTransfer: (value: import('../../../../workspace/transfer/types.ts').TransferShortcut) => void};
 
 const emptyPreset: PresetDocument = {name: '写作预设', enabled: false, blocks: [], revision: 0};
 
 export function Preset(props: Props) {
-  const resource = useResource(() => props.call<PresetDocument | null>('preset.get', {novelId: props.novelId}).then(value => value || emptyPreset), [props.call, props.novelId]);
-  return <ResourceState resource={resource}>{resource.value && <PresetEditor {...props} initial={resource.value}/>}</ResourceState>;
+  const resource = useResource(async () => {
+    const [preset, readState] = await Promise.all([
+      props.call<PresetDocument | null>('preset.get', {novelId: props.novelId}),
+      props.call<{replacedBy?: string} | null>('preset.read', {novelId: props.novelId}).catch(() => null),
+    ]);
+    const overriddenByMemory = readState?.replacedBy === 'creativeMemory.read';
+    return {preset: preset || emptyPreset, overriddenByMemory};
+  }, [props.call, props.novelId, props.tick]);
+  return <ResourceState resource={resource}>{resource.value && <PresetEditor {...props} initial={resource.value.preset} overriddenByMemory={resource.value.overriddenByMemory}/>}</ResourceState>;
 }
 
-function PresetEditor({call, novelId, run, busy, initial, onTransfer, onBack, backLabel}: Props & {initial: PresetDocument}) {
+function PresetEditor({call, novelId, run, busy, initial, overriddenByMemory, onTransfer, onBack, backLabel}: Props & {initial: PresetDocument; overriddenByMemory: boolean}) {
   const draft = useDraft(novelId + ':preset', initial);
   const value: PresetDocument = draft.value, base: PresetDocument = draft.base;
   const {change, accept, dirty, cacheError} = draft;
@@ -42,12 +49,13 @@ function PresetEditor({call, novelId, run, busy, initial, onTransfer, onBack, ba
     setOnlyUnsupported(false); setSelected(value.blocks.length);
     change((current: PresetDocument) => ({...current, blocks: [...current.blocks, {identifier: crypto.randomUUID(), name: '新提示词', content: '', role: 'system', enabled: true}]}));
   };
-  return <ManagementPage title="写作预设" description={value.name + ' · ' + (value.enabled ? '已启用' : '整套停用') + ' · 保存后，新会话使用新版'} {...{onBack, backLabel}}
+  return <ManagementPage title="写作预设" description={overriddenByMemory ? value.name + ' · 已被创作记忆接管（仅存档查看，不再注入 AI 会话）' : value.name + ' · ' + (value.enabled ? '已启用' : '整套停用') + ' · 保存后，新会话使用新版'} {...{onBack, backLabel}}
     documentClass="preset-management"
     actions={<>{!!value.blocks.length&&<label className="switch-control"><input type="checkbox" aria-label="启用" disabled={busy} checked={value.enabled} onChange={event => change({...value, enabled: event.target.checked})}/>启用预设</label>}<button disabled={busy} onClick={() => onTransfer({mode: 'import', selection: {kind: 'preset', novelId}})}>导入预设</button>{!!value.blocks.length&&<button disabled={busy || dirty} title={dirty ? '先保存当前预设后导出' : undefined} onClick={() => onTransfer({mode: 'export', selection: {kind: 'preset', novelId}})}>导出预设</button>}</>}
     footer={(dirty||!!value.blocks.length)&&<SaveBar {...{dirty, busy}} error={cacheError} invalid={invalid || (!value.name.trim() ? '请填写预设名称' : '')} onSave={save} label="保存预设" children={null}/>}
   >
-    {initial.revision > base.revision && <p className="notice">已保存的预设有更新，当前草稿仍保留。可保存后核对，或在预设设置里读取最新版本。</p>}
+    {overriddenByMemory && <p className="notice" role="note">本书已启用「创作记忆」，这里的旧版预设不再注入 AI 会话（仅保留存档与导出）。如需继续使用其中条目，可返回创作记忆页维护。{onBack && <button type="button" onClick={onBack}>返回创作记忆</button>}</p>}
+    {initial.revision > base.revision && <p className="notice">已保存的预设有更新，当前草稿仍保留。直接保存会被版本保护拒绝；请先在下方「预设设置」读取已保存版本后再合并修改。</p>}
     {!value.blocks.length?<div className="preset-onboarding"><span><Icon name="edit"/></span><h3>给这本书写下要求</h3><p>文风、叙述视角、你希望保留的表达习惯。<br/>从一条要求开始，也可以导入已有预设。</p><button className="primary" disabled={busy} onClick={add}>＋ 新增提示词</button></div>:<div className="preset-workspace">
       <aside className={'preset-list ' + (index !== null ? 'is-selected' : '')} aria-label="提示词条目列表">
         <div className="preset-list-heading"><h3>提示词条目</h3><button disabled={busy} aria-label="新增提示词" title="新增提示词" onClick={add}>＋</button></div>
@@ -68,8 +76,8 @@ function PresetEditor({call, novelId, run, busy, initial, onTransfer, onBack, ba
     {!!value.blocks.length&&<p role="status" className="management-hint preset-effective-summary">{value.blocks.length} 个条目 · {active} 个有效条目 · 启用后 {candidate.length.toLocaleString('zh-CN')} 字符</p>}
     {!!value.blocks.length&&!candidate.trim() && <p className="management-hint">当前没有可生效的提示词正文。请启用有内容的条目，或新增写作要求。</p>}
     <details className="management-disclosure"><summary>预设设置</summary><label className="management-field">预设名称<input disabled={busy} value={value.name} onChange={event => change({...value, name: event.target.value})}/></label>
-      <div className="management-actions"><button disabled={busy} onClick={async () => {if (!dirty || await confirm('丢弃预设草稿并读取已保存版本？')) void run(async () => {const saved = await call<PresetDocument | null>('preset.get', {novelId}) || emptyPreset; accept(saved); setSelected(saved.blocks.length ? 0 : null); setOnlyUnsupported(false);});}}>读取已保存版本</button>{value.raw !== undefined && <button disabled={busy} onClick={() => downloadJSON(value.raw, 'original-tavern-preset.json')}>下载原始文件（不含编辑）</button>}</div>
-      {value.raw !== undefined && !value.importFormat && <p>旧版导入的停用状态已保留；重新导入原文件可按新的内容优先规则解析。</p>}
+      <div className="management-actions"><button disabled={busy} onClick={async () => {if (!dirty || await confirm('丢弃预设草稿并读取已保存版本？')) void run(async () => {const saved = await call<PresetDocument | null>('preset.get', {novelId}) || emptyPreset; accept(saved); setSelected(saved.blocks.length ? 0 : null); setOnlyUnsupported(false);});}}>读取已保存版本</button>{value.raw != null && <button disabled={busy} onClick={() => downloadJSON(value.raw, 'original-tavern-preset.json')}>下载原始文件（不含编辑）</button>}</div>
+      {value.raw != null && !value.importFormat && <p>旧版导入的停用状态已保留；重新导入原文件可按新的内容优先规则解析。</p>}
       {!!warnings.length && <details><summary>导入说明 · {warnings.length} 项</summary>{warnings.map((warning, i) => <p key={i}>{warning}</p>)}</details>}
     </details>
     {!!candidate.trim()&&<details className="management-disclosure"><summary>当前草稿的生效文本预览 · {preview.length} 字符</summary><pre>{preview || '预设未启用或没有启用的文本条目。'}</pre><p>会话首次读取这本书的预设时使用当时的保存版本。续聊时沿用同一份预设，剧情变量按当前状态取值。</p></details>}

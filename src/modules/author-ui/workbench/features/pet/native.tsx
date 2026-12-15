@@ -38,7 +38,9 @@ export function NativeCompanion({ rpc, sessionId, sessionStatus, openDetails, op
       if (busy) { queued = true; return; }
       clearTimeout(timer); busy = true;
       const sent = latest.current, sentPreferences = signature(sent);
-      const resetting = resetPosition, restarting = restart; resetPosition = false; restart = false;
+      const resetting = resetPosition && sent.visible, restarting = restart;
+      if (resetting) resetPosition = false;
+      restart = false;
       let requestTimer: ReturnType<typeof setTimeout>;
       try {
         const deadline = new Promise<never>((_, reject) => { requestTimer = setTimeout(() => reject(new Error('桌面陪伴连接超时')), 25_000); cancelRequest = () => reject(new Error('cancelled')); });

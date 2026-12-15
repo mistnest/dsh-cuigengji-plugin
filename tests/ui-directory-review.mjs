@@ -90,7 +90,7 @@ try{
   const selectedView=await canvasSnapshot();
   await entry(ids.evidence).getByRole('button',{name:'选中 出示凭据',exact:true}).dblclick();
   await expect(page.locator('.planning-detail')).toContainText('原始的详细情节');await expect(page.locator('.organized-workspace')).toHaveAttribute('data-detail','side');
-  await expect(page.locator('.workspace-sidebar')).toBeHidden();await expect(page.locator('.workspace-detail-size')).toHaveCount(0);
+  await expect(page.locator('.workspace-sidebar')).toBeVisible();await expect(page.locator('.workspace-detail-size')).toHaveCount(0);
   await button('编辑规划').click();await page.getByRole('textbox',{name:'正文',exact:true}).fill('保留的编辑草稿');
   await button('‹ 返回规划').click();await expect(page.locator('.planning-detail')).toHaveCount(0);
   await expect(page.locator('.planning-overview')).not.toContainText('已返回画布');await expect.poll(canvasSnapshot).toEqual(selectedView);

@@ -22,7 +22,7 @@ const bundle=await build({stdin:{resolveDir:root,loader:'tsx',contents:`
   const tab=source({sessionId:'recovery-main',hookFault:false}),chat=source(0),registrations=[],retired=[],actions=[];
   let mode='normal';
   const ctx={effect:fn=>fn(),slots:{inject:(_,fn)=>fn(),register:(options,Component)=>registrations.push({options,Component})},sidebarRightTabs:{register:()=>()=>{}},sidebarRight:{mounted:source('recovery-main')},workspaces:{list:source({phase:'ready',items:[]})}};
-  applyWithRPC(ctx,async(action,args,sessionId)=>{actions.push(action);if(action==='novel.list'&&mode==='render')return null;if(action==='novel.list'&&mode==='rpc')throw new Error('测试：工作库暂时无法读取');if(action==='chapter.update'&&mode==='save')throw new Error('测试：本次保存暂时中断');const response=await fetch('/dispatch',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,args,sessionId})});const result=await response.json();if(!response.ok)throw new Error(result.error);return result;});
+  applyWithRPC(ctx,async(action,args,sessionId)=>{actions.push(action);if((action==='novel.list'||(action==='workbench.view'&&args?.view==='library'))&&mode==='render')return action==='workbench.view'?[null,null,null]:null;if((action==='novel.list'||(action==='workbench.view'&&args?.view==='library'))&&mode==='rpc')throw new Error('测试：工作库暂时无法读取');if(action==='chapter.update'&&mode==='save')throw new Error('测试：本次保存暂时中断');const response=await fetch('/dispatch',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,args,sessionId})});const result=await response.json();if(!response.ok)throw new Error(result.error);return result;});
   const registration=registrations.find(item=>item.options.name==='sidebar.right.pane.tab');if(!registration)throw new Error('Workbench tab not registered');
   const useSource=s=>useSyncExternalStore(s.subscribe,s.getSnapshot);
   function useTabInfo(){const value=useSource(tab);if(value.hookFault)throw new Error('测试：标签信息暂时不可用');return{tab:{navigation:{address:'dsh-resource://cuigengji/'+value.sessionId}}}}
@@ -72,7 +72,7 @@ try{
   await page.evaluate(()=>fixture.hookFault(true));await expect(failure).toBeVisible();
   await page.evaluate(()=>fixture.session('recovery-other'));await expect(failure).toHaveCount(0);await expect(page.locator('.welcome-book')).toHaveCount(1);
   await page.evaluate(()=>fixture.session('recovery-main'));await expect(prose).toHaveValue(saved);
-  expect((await page.evaluate(()=>fixture.stats())).actions.filter(action=>!/^(settings\.get|novel\.list|binding\.get|guidance\.get|chapter\.(list|get)|volume\.list)$/.test(action))).toEqual([]);
+  expect((await page.evaluate(()=>fixture.stats())).actions.filter(action=>!/^(settings\.get|workbench\.view|novel\.list|binding\.get|guidance\.get|chapter\.(list|get)|volume\.list)$/.test(action))).toEqual([]);
 
   // Even when the editor's unmount save cannot reach the server, remounting
   // must recover the cached draft rather than replace it with server text.

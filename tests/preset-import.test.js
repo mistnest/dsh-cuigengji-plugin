@@ -86,3 +86,38 @@ test('preset entry keeps preview version checks and rejects overwriting a later 
   await assert.rejects(s.service.import({file, options: s.options, proof: preview.proof, requestId: randomUUID()}, actor), /已变化/);
   assert.deepEqual(await s.store.load(), before);
 });
+
+test('creativeMemory intent imports Markdown, TXT and Tavern presets into creativeMemory without creating chapters', async t => {
+  const s = await setup(t), targetId = s.books[0].id;
+  const beforeChapters = Object.keys((await s.store.load()).novels[targetId].chapters);
+  const mdFile = {name: 'memory.md', text: '## 叙事视角\n\n    固定第三人称有限视角。\n\n## 第一章\n\n绝不能拆成正文章节。'};
+  const mdOpts = {intent: 'creativeMemory', targetId, presetPolicy: 'append'};
+  const mdPreview = await s.service.preview({file: mdFile, options: mdOpts});
+  assert.equal(mdPreview.valid, true); assert.equal(mdPreview.counts.chapters, 0); assert.equal(mdPreview.counts.presets, 1);
+  await s.service.import({file: mdFile, options: mdOpts, proof: mdPreview.proof, requestId: randomUUID()}, actor);
+  let loaded = (await s.store.load()).novels[targetId];
+  assert.deepEqual(Object.keys(loaded.chapters), beforeChapters);
+  assert.match(loaded.creativeMemory, /作品甲原有的文风。[\s\S]*固定第三人称有限视角。[\s\S]*绝不能拆成正文章节。/);
+
+  const tavernPreset = {name: '酒馆文风.json', json: {prompts: [{identifier: 'a', name: '文风', content: '少用形容词。'}, {identifier: 'b', name: '节奏', content: '对话简短。'}], prompt_order: [{character_id: 1, order: [{identifier: 'b', enabled: true}, {identifier: 'a', enabled: true}]}]}};
+  const jsonOpts = {intent: 'creativeMemory', targetId, orderId: '1', presetPolicy: 'replace'};
+  const jsonPreview = await s.service.preview({file: tavernPreset, options: jsonOpts});
+  await s.service.import({file: tavernPreset, options: jsonOpts, proof: jsonPreview.proof, requestId: randomUUID()}, actor);
+  loaded = (await s.store.load()).novels[targetId];
+  assert.deepEqual(Object.keys(loaded.chapters), beforeChapters);
+  assert.ok(loaded.creativeMemory.indexOf('对话简短。') < loaded.creativeMemory.indexOf('少用形容词。'));
+});
+
+test('strict memory/planning intents block wrong file types and chapter-like JSON is not mis-recognized as preset', async t => {
+  const s = await setup(t), before = await s.store.load();
+  const txtFile = {name: '文风预设.txt', text: '## 叙事要求\n\n克制描写。'};
+  const presetFile = {name: 'preset.json', json: {prompts: [{identifier: 'p', name: '要求', content: '内容'}]}};
+  const worldFile = {name: 'world.json', json: {entries: [{comment: '旧城', content: '设定描述'}]}};
+  assert.throws(() => s.service.inspect({file: txtFile, options: {intent: 'memory'}}), /不是设定/);
+  assert.throws(() => s.service.inspect({file: presetFile, options: {intent: 'memory'}}), /不是设定/);
+  assert.throws(() => s.service.inspect({file: txtFile, options: {intent: 'planning'}}), /不是规划/);
+  assert.throws(() => s.service.inspect({file: worldFile, options: {intent: 'planning'}}), /不是规划/);
+  assert.throws(() => s.service.inspect({file: presetFile, options: {intent: 'planning'}}), /不是规划/);
+  assert.throws(() => s.service.inspect({file: {name: 'chapter.json', json: {title: '第一章', content: '这是单章正文JSON'}}}), /未识别/);
+  assert.deepEqual(await s.store.load(), before);
+});

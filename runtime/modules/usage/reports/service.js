@@ -295,6 +295,9 @@ class UsageService {
             if (changed) {
               s.limit.baseline = meta.days.filter((d) => !period || d.startsWith(period)).reduce((n, d) => n + (meta.summaries[d]?.sources?.[s.id]?.tokens || 0), 0);
               s.limit.period = period;
+            } else if (before?.limit) {
+              s.limit.baseline = before.limit.baseline;
+              s.limit.period = before.limit.period;
             }
           }
         }

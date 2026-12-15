@@ -30,7 +30,8 @@ export function catalogBook(novel: Novel): CatalogBook {
     groups: Object.values(n.memoryGroups || {}).map(({id, name, parentId,pageId}) => ({id, name, parentId:parentId??null,pageId:pageId??null})),
     memory: active(n.nodes).map(({id, name, type, groupId, pageId,summary}) => ({id, name, type, groupId: groupId ?? null,pageId:pageId??null, summary})),
     memoryPages:[{id:null,name:'设定总览'},...Object.values(n.memoryPages||{}).map(({id,name})=>({id,name}))],
-    pages, preset: n.preset ? {name: n.preset.name, blocks: n.preset.blocks.length} : null};
+    pages, preset: n.preset ? {name: n.preset.name, blocks: n.preset.blocks.length} : null,
+    hasCreativeMemory: typeof n.creativeMemory === 'string'};
 }
 export const catalog = (projects: Novel[]): Catalog => ({books: projects.map(catalogBook)});
 export function counts(projects: Novel[]): Counts {
@@ -40,7 +41,7 @@ export function counts(projects: Novel[]): Counts {
     const board = n.planning || (n.plan ? ensurePlanning(copy(n)) : null);
     if (board) {result.pages += active(board.pages).length + ((n.transferScope?.mainPage ?? true) ? 1 : 0);
       result.beats += active(board.nodes).length; result.decorations += active(board.decorations).length;}
-    result.presets += n.preset ? 1 : 0;
+    result.presets += (n.preset || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim())) ? 1 : 0;
   }
   return result;
 }

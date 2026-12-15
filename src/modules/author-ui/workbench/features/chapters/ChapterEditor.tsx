@@ -59,6 +59,7 @@ function ChapterEditor({call,novelId,chapterId,latest,run,busy,volumes,back,init
   const lines=useManuscriptLines(textareaRef,draft.content,preferences.lineNumbers,`${font}:${preferences.leading}:${!!comparison}:${!!mergeTarget}`,active);
   const {confirm}=useDialog();
   const [formatUndo,setFormatUndo]=useState<{before:string;after:string}|null>(null);
+  const [milestoneNotice,setMilestoneNotice]=useState('');
   const format=()=>{const content=formatProse(draft.content);if(content!==draft.content){setFormatUndo({before:draft.content,after:content});change(d=>({...d,content}));}};
   const conflict=phase==='conflict';
   const reload=async()=>{if(!dirty||await confirm('丢弃本地草稿，读取最新正文？'))run(async()=>{accept(await savedChapter.read());setComparison(null);setMergeTarget(null);});};
@@ -78,7 +79,7 @@ function ChapterEditor({call,novelId,chapterId,latest,run,busy,volumes,back,init
     background.forEach(el=>{el.inert=!!comparison;});
     return()=>background.forEach(el=>{el.inert=false;});
   },[!!comparison]);
-  const set=<K extends 'content'|'volumeId'|'title',>(key:K,value:Chapter[K])=>change(d=>({...d,[key]:value}));
+  const set=<K extends 'content'|'volumeId'|'title',>(key:K,value:Chapter[K])=>{if(milestoneNotice)setMilestoneNotice('');change(d=>({...d,[key]:value}));};
   const showSearch=(mode:SearchOptions['mode'])=>{
     const el=textareaRef.current,selected=el&&document.activeElement===el?el.value.slice(el.selectionStart,el.selectionEnd):'';
     editSearch({open:true,mode,focus:search.focus+1,...(selected&&selected.length<=2000&&!/[\r\n]/.test(selected)?{query:selected,offset:0}:{})});
@@ -121,6 +122,14 @@ function ChapterEditor({call,novelId,chapterId,latest,run,busy,volumes,back,init
   };
   return <div className="editor-shell" onCompositionStart={e=>{if(e.target===textareaRef.current){composing.current=true;composition(true);}}} onCompositionEnd={e=>{if(e.target===textareaRef.current){composing.current=false;composition(false);}}} onKeyDown={searchKeys}>
     <header className="editor-heading"><div className="row compact chapter-title-row"><button className="directory-back" onClick={back}>‹ 目录</button><div className="grow chapter-title"><label className="chapter-volume"><select aria-label="章节所属卷" disabled={busy||base.deleted} value={draft.volumeId||''} onChange={e=>set('volumeId',e.target.value||null)}><option value="">未分卷</option>{volumes.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label><InlineTitle value={draft.title} label="修改章节标题" disabled={busy||base.deleted} commit={title=>set('title',title)}/></div><details className="menu"><summary aria-label="章节设置" title="章节操作">···</summary><div className="menu-panel chapter-settings-panel"><button disabled={busy||base.deleted||dirty||phase==='saving'} title={dirty?'等待正文自动保存后导出':undefined} onClick={()=>onTransfer({mode:'export',selection:{kind:'chapters',novelId,chapterIds:[chapterId]}})}>导出本章</button>
+      <button type="button" disabled={busy||base.deleted||dirty||phase==='saving'} onClick={e=>{
+        const menu=e.currentTarget.closest('details');if(menu)menu.open=false;
+        void run(async()=>{
+          const saved=await call('chapter.update',{novelId,chapterId,expectedRevision:base.revision,
+            expectedHash:base.contentHash,requestId:crypto.randomUUID(),milestone:true,reason:'留存里程碑'});
+          accept({...base,...saved});setMilestoneNotice(`已留存里程碑（版本 ${saved.revision}）`);onSaved();
+        });
+      }}>留存当前为里程碑</button>
       <button type="button" onClick={e=>{const menu=e.currentTarget.closest('details');if(menu)menu.open=false;compare();}}>改动对比</button>
     </div></details></div>
     <div className="chapter-toolbar"><div className="prose-tools"><button type="button" className="format-button" disabled={busy||base.deleted||!draft.content.trim()} onClick={format}>自动排版</button><button type="button" aria-label="正文查找与替换" aria-expanded={search.open} title="查找 Ctrl+F · 替换 Ctrl+H" onClick={()=>showSearch('find')}>查找与替换</button><button type="button" aria-pressed={preferences.lineNumbers} onClick={()=>display({lineNumbers:!preferences.lineNumbers})}>行号</button>{formatUndo&&formatUndo.after===draft.content&&<button className="icon-button" aria-label="撤销排版" disabled={busy||base.deleted} onClick={()=>{set('content',formatUndo.before);setFormatUndo(null);}}>↶</button>}</div><ProseDisplay/></div>
@@ -131,10 +140,14 @@ function ChapterEditor({call,novelId,chapterId,latest,run,busy,volumes,back,init
       {conflict&&<div className="notice">你与 AI 或其他窗口修改了同一处，双方内容均已保留。<button disabled={busy} onClick={()=>setMergeTarget(remote)}>比较最新正文</button><button disabled={busy} onClick={reload}>放弃草稿并读取最新</button></div>}
       {base.deleted&&<div className="notice">本章已移入回收站。可从目录的回收站恢复。</div>}
       <div className="manuscript-surface" data-lines={preferences.lineNumbers}>{preferences.lineNumbers&&<ManuscriptGutter metrics={lines.metrics} line={lines.line}/>}<textarea {...manuscript} className="prose manuscript" aria-label={active?'正文':`正文 ${draft.title}`} style={{fontSize:font}} disabled={busy||base.deleted} onCopy={copyManuscriptSelection} onChange={e=>set('content',e.target.value)}/></div>
-      {mergeTarget&&<section className="history-panel comparison"><div className="row"><h3 className="grow">版本比较</h3><button onClick={()=>setMergeTarget(null)}>关闭比较</button></div><div className="split"><div><h3>本地内容（可直接合并）</h3><textarea className="prose" aria-label="合并正文" disabled={busy||base.deleted} value={draft.content} onChange={e=>set('content',e.target.value)}/></div><div><h3>版本 {mergeTarget.revision}</h3><pre>{mergeTarget.content}</pre></div></div><p className="muted">可在这里合并需要的正文，再更新保存基准；合并后自动保存。后续写入仍检查版本。</p>{mergeTarget.revision===latest?.revision&&!mergeTarget.deleted&&<button onClick={async()=>{if(await confirm('确认已将需要的内容合并到本地正文？将以这版作为保存基准，后续更新仍会检查冲突。')){rebase(mergeTarget);setMergeTarget(null);}}}>已合并，更新保存基准</button>}<button disabled={busy||phase==='saving'} onClick={reload}>放弃草稿并读取最新</button></section>}
+      {mergeTarget&&(()=>{
+        const latestRev=Math.max(latest?.revision??0,remote?.revision??0);
+        const upToDate=mergeTarget.revision>=latestRev&&!mergeTarget.deleted;
+        return <section className="history-panel comparison"><div className="row"><h3 className="grow">版本比较</h3><button onClick={()=>setMergeTarget(null)}>关闭比较</button></div><div className="split"><div><h3>本地内容（可直接合并）</h3>{mergeTarget.title!==draft.title&&<p className="muted">本地标题：{draft.title}</p>}<textarea className="prose" aria-label="合并正文" disabled={busy||base.deleted} value={draft.content} onChange={e=>set('content',e.target.value)}/></div><div><h3>版本 {mergeTarget.revision}</h3>{mergeTarget.title!==draft.title&&<p className="muted">远端标题：{mergeTarget.title}</p>}<pre>{mergeTarget.content}</pre></div></div><p className="muted">{mergeTarget.deleted?'远端已将本章移入回收站，可先放弃草稿或从回收站恢复。':upToDate?'可在这里合并需要的正文，再更新保存基准；合并后自动保存。后续写入仍检查版本。':`远端已推进到版本 ${latestRev}，请先刷新比较后再更新保存基准。`}</p>{upToDate?<button onClick={async()=>{if(await confirm('确认已将需要的内容合并到本地正文？将以这版作为保存基准，后续更新仍会检查冲突。')){rebase(mergeTarget);setMergeTarget(null);}}}>已合并，更新保存基准</button>:!mergeTarget.deleted&&<button disabled={busy} onClick={()=>void run(async()=>setMergeTarget(await savedChapter.read()))}>刷新最新远端版本</button>}<button disabled={busy||phase==='saving'} onClick={reload}>放弃草稿并读取最新</button></section>;
+      })()}
     </div>
     {comparison&&<ChapterComparison key={comparison.token} {...{call,novelId,chapterId,canRestore,onLocate}} snapshot={comparison.snapshot} dirty={comparison.dirty} revision={comparison.revision} current={draft} close={closeComparison} refresh={()=>compare(comparison.revision)} restore={restoreVersion}/>}
     {active&&jumpOpen&&!comparison&&<LineJump editor={textareaRef} scroll={scrollRef} close={()=>setJumpOpen(false)} onJump={lines.setLine}/>}
-    <footer className="savebar auto-savebar"><div role="status" className={cacheError||saveError||conflict?'error-text':'muted'}>{cacheError||saveError||(base.deleted?'已删除章节':!draft.title.trim()?'请填写章节名称':conflict?'待合并 · 草稿已保留':phase==='saving'?'保存中…':dirty?'等待自动保存…':syncNotice||'已保存')}<span className="manuscript-counts"><SelectionCount scope={scrollRef}/><button type="button" className="manuscript-location" title="跳转到指定行 · Ctrl+G" onClick={()=>setJumpOpen(value=>!value)}>第 {lines.line} 行</button><span title="含标点、不计空白">共 {countManuscript(draft.content).toLocaleString('zh-CN')} 字</span></span></div>{phase==='error'&&<button onClick={save}>重试保存</button>}</footer>
+    <footer className="savebar auto-savebar"><div role="status" className={cacheError||saveError||conflict?'error-text':'muted'}>{cacheError||saveError||(base.deleted?'已删除章节':!draft.title.trim()?'请填写章节名称':conflict?'待合并 · 草稿已保留':phase==='saving'?'保存中…':dirty?'等待自动保存…':milestoneNotice||syncNotice||'已保存')}<span className="manuscript-counts"><SelectionCount scope={scrollRef}/><button type="button" className="manuscript-location" title="跳转到指定行 · Ctrl+G" onClick={()=>setJumpOpen(value=>!value)}>第 {lines.line} 行</button><span title="含标点、不计空白">共 {countManuscript(draft.content).toLocaleString('zh-CN')} 字</span></span></div>{phase==='error'&&<button onClick={save}>重试保存</button>}</footer>
   </div>;
 }

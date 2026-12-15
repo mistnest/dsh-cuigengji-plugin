@@ -16,7 +16,10 @@ import {proseDiffStyles} from './shared/prose-diff-style.ts';
 import {cardComparisonStyles} from './shared/card-comparison-style.ts';
 import {cleanupStyles} from './shared/cleanup-style.ts';
 import {cardImageStyles} from './shared/card-images-style.ts';
+import {readTraceStyle} from './shared/read-trace-style.ts';
+
 export const styles = `
+${readTraceStyle}
 .cuigengji { color:var(--dsw-alias-label-primary,#252936); font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif); font-size:13px; padding:14px; height:100%; overflow:auto; box-sizing:border-box; }
 .cuigengji * { box-sizing:border-box; }
 
@@ -51,7 +54,7 @@ export const styles = `
 /* Workbench layout follows the panel width, including DSH full-screen mode. */
 .cuigengji:not(dialog) { container-type:inline-size; display:flex; flex-direction:column; padding:0; font-size:14px; min-height:0; height:100%; overflow:hidden; background:var(--dsw-alias-bg-base,#fff); }
 .cuigengji .workbench-base {display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden;}
-.cuigengji .workbench-header { flex:none; padding:8px 16px 0; border-bottom:1px solid var(--dsw-alias-border-l1,#8884); }
+.cuigengji .workbench-header { position:relative; z-index:40; flex:none; padding:8px 16px 0; border-bottom:1px solid var(--dsw-alias-border-l1,#8884); }
 .cuigengji .eyebrow { font-size:12px; color:var(--dsw-alias-label-secondary,#737780); letter-spacing:.04em; }
 .cuigengji .identity { padding-bottom:4px; }
 .cuigengji .compact { margin:4px 0; }

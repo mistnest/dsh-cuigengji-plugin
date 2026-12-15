@@ -13,6 +13,7 @@ async function fixture(t){
   const root=await mkdtemp(join(tmpdir(),'cuigengji-cleanup-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const store=new Store(root),actor={kind:'human',sessionId:'cleanup-author'};
   const novel=await store.dispatch('novel.create',{title:'合成的雨城故事'},actor);
+  await store.dispatch('historyPolicy.set',{coalesceMinutes:0,maxVersions:50},actor);
   const run=(action,args={})=>store.dispatch(action,{novelId:novel.id,...args},actor);
   const chapter=await run('chapter.create',{title:'雨中来信',content:'第一版的信。',requestId:'chapter-create-once'});
   for(let revision=1;revision<5;revision++)await run('chapter.update',{chapterId:chapter.id,expectedRevision:revision,content:`第 ${revision+1} 版的信。`});

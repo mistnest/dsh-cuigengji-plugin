@@ -17,7 +17,8 @@ import {useDirectoryReorder} from '../../shared/useDirectoryReorder.ts';
 import {searchDirectory} from '../../../../workspace/cards/directory/search.ts';
 import {CardImagesProvider} from '../../shared/CardImages.tsx';
 
-interface Props extends FeatureServices {novelTitle?:string;onChapter:(id:string)=>void;onMemory:(id:string)=>void;onTransfer:(shortcut:TransferShortcut)=>void}
+import type {ReferenceTarget} from '../../shell/useWorkbenchNavigation.ts';
+interface Props extends FeatureServices {referenceTarget?:ReferenceTarget|null;novelTitle?:string;onChapter:(id:string)=>void;onMemory:(id:string)=>void;onTransfer:(shortcut:TransferShortcut)=>void}
 
 export function Planning(props:Props) {
   return <CardImagesProvider key={props.novelId} {...props} kind="planning"><PlanningWorkspace {...props}/></CardImagesProvider>;
@@ -25,6 +26,9 @@ export function Planning(props:Props) {
 function PlanningWorkspace(props:Props) {
   const {call,novelId,run,busy:working,onChapter,onMemory,onTransfer}=props;
   const board=usePlanningWorkspace(props);
+  useEffect(()=>{
+    if(props.referenceTarget)board.open(props.referenceTarget.id);
+  },[props.referenceTarget?.token]);
   const folderActions=useTreeGroupActions({prefix:'planning',novelId,pageId:board.pageId||null,call,run,refresh:board.refreshWritten,reveal:()=>board.setQuery('')});
   const [collapseKey,setCollapseKey]=useState(0);
   const [directoryReveal,setDirectoryReveal]=useState<string|null>(null);

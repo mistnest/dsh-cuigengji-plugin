@@ -9,7 +9,7 @@ const error = (code:string,message:string):never => {throw Object.assign(new Err
  * own argument shapes; this check only applies to single-card mutations. */
 export function validateMemoryMutation(action:string,args:Row) {
   const allowed = new Set(['novelId','nodeId','expectedRevision','expectedHash','requestId','reason',
-    ...(action === 'graph.update' ? [...fields,'patch'] : ['confirm'])]);
+    ...(action === 'graph.update' ? [...fields,'patch','milestone'] : ['confirm'])]);
   const unknown = Object.keys(args).filter(key=>!allowed.has(key));
   if(unknown.length)error('INVALID_INPUT',`${action} 不支持参数：${unknown.join('、')}。${action==='graph.update'?'局部修改用 patch:{oldText,newText}，整段重写用 content。':'graph.delete 删除整张设定卡；仅删除卡内描述请用 graph.update 的 patch，newText 为空字符串。'}`);
   if(args.reason!==undefined&&typeof args.reason!=='string')error('INVALID_INPUT','reason 必须是文本');

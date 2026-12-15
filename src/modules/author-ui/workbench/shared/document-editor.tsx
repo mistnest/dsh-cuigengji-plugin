@@ -10,8 +10,9 @@ interface Options<T extends Document> {
   fields:readonly string[];load:()=>Promise<T>;
   persist:(patch:Record<string,unknown>,remote:T)=>Promise<T>;
   saved?:(value:T)=>void;
+  labels?:Record<string,string>;
 }
-const labels:Record<string,string>={title:'标题',name:'名称',summary:'摘要',content:'正文',type:'类型',groupId:'分组',status:'讨论进展',scope:'范围',parentId:'所属阶段',threads:'故事线',chapterRefs:'正文引用',memoryRefs:'设定引用'};
+const defaultLabels:Record<string,string>={title:'标题',name:'名称',summary:'摘要',content:'正文',type:'类型',groupId:'分组',status:'讨论进展',scope:'范围',parentId:'所属阶段',threads:'故事线',chapterRefs:'正文引用',memoryRefs:'设定引用',aliases:'别名',storyTime:'适用时期',factType:'设定性质',knownBy:'知情角色',sources:'正文依据'};
 export function useDocumentDraft<T extends Document>(options:Options<T>) {
   const draft=useDraft(options.key,options.initial);
   const {value,base,accept,dirty}=draft;
@@ -44,12 +45,13 @@ export function useDocumentDraft<T extends Document>(options:Options<T>) {
   };
   const save=()=>options.busy?Promise.resolve(null):commit(value,base);
   const remoteChanged=Boolean(dirty&&fresh.revision>base.revision&&options.fields.some(key=>JSON.stringify(fresh[key])!==JSON.stringify(base[key])));
-  return {...draft,save,remoteChanged,conflictDialog:conflict&&<ConflictDialog key={conflict.remote.revision} {...conflict} busy={options.busy} close={()=>setConflict(null)} save={choices=>{
+  const fieldLabels=options.labels?{...defaultLabels,...options.labels}:defaultLabels;
+  return {...draft,save,remoteChanged,conflictDialog:conflict&&<ConflictDialog key={conflict.remote.revision} {...conflict} labels={fieldLabels} busy={options.busy} close={()=>setConflict(null)} save={choices=>{
     const next={...conflict.merged};for(const key of conflict.fields)Object.assign(next,{[key]:choices[key]==='local'?conflict.local[key]:conflict.remote[key]});
     setConflict(null);void commit(next,conflict.remote);
   }}/>};
 }
-function ConflictDialog({local,remote,merged,fields,busy,close,save}:{local:Document;remote:Document;merged:Document;fields:string[];busy:boolean;close:()=>void;save:(choices:Record<string,string>)=>void}) {
+function ConflictDialog({local,remote,merged,fields,labels,busy,close,save}:{local:Document;remote:Document;merged:Document;fields:string[];labels:Record<string,string>;busy:boolean;close:()=>void;save:(choices:Record<string,string>)=>void}) {
   const [choices,setChoices]=useState<Record<string,string>>({});
   const show=(value:unknown)=>typeof value==='string'?value:JSON.stringify(value,null,2);
   return <Modal title="核对同时修改的内容" close={close} className="document-conflict-modal">

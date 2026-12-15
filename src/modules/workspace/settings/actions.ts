@@ -24,12 +24,13 @@ import {
   settingKinds,
 } from './records.ts';
 
+import {defaultHistoryPolicy, humanEditMetadata, milestoneRequested, pinVersion, saveVersion, type HistoryPolicy} from '../cleanup/policy.ts';
 import {updateCards, type CardEditResult} from './batch.ts';
 
-export function settingsAction(n: Novel, action: 'graph.update', a: Row, actor: Row): CardEditResult;
-export function settingsAction(n: Novel, action: string, a: Row, actor: Row): unknown;
-export function settingsAction(n: Novel, action: string, a: Row, actor: Row): unknown {
-  if (action === 'graph.updateMany') return updateCards(n,a,(draft,edit)=>settingsAction(draft,'graph.update',edit,actor));
+export function settingsAction(n: Novel, action: 'graph.update', a: Row, actor: Row, policy?: HistoryPolicy, batch?: boolean): CardEditResult;
+export function settingsAction(n: Novel, action: string, a: Row, actor: Row, policy?: HistoryPolicy): unknown;
+export function settingsAction(n: Novel, action: string, a: Row, actor: Row, policy = defaultHistoryPolicy, batch = false): unknown {
+  if (action === 'graph.updateMany') return updateCards(n,a,(draft,edit)=>settingsAction(draft,'graph.update',edit,actor,policy,true));
   if (action === 'graph.directory.move') {
     authorizeDirectoryMove(actor);
     memoryPageId(n, a.pageId ?? null);
@@ -48,6 +49,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
               members: [{ id: node.id, expectedRevision: node.revision }],
             },
             actor,
+            policy,
           ),
       },
       a,
@@ -58,7 +60,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
     const result = organizeMemoryWorkspace(n);
     for (const node of Object.values(n.nodes))
       if (node.revision !== revisions.get(node.id))
-        appendMemoryVersion(node, actor, '将旧设定画布收进文件夹，正文与关系保持不变');
+        appendMemoryVersion(node, actor, '将旧设定画布收进文件夹，正文与关系保持不变', policy);
     return result;
   }
   if (action === 'graph.pages' || action.startsWith('graph.page.')) return memoryPageAction(n, action, a);
@@ -77,6 +79,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
               : action === 'graph.group.create'
                 ? '收纳到文件夹'
                 : '删除设定分组',
+            policy,
           );
     return result;
   }
@@ -104,6 +107,11 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
     }
     return result;
   }
+  if (action === 'graph.version.pin') {
+    const node = get(n.nodes, a.nodeId, '节点');
+    ensureMemoryVersions(node, actor);
+    return pinVersion(node.versions, a, actor);
+  }
   if (action === 'graph.history') {
     if (a.revision !== undefined && (!Number.isSafeInteger(a.revision) || a.revision < 1))
       fail('INVALID_INPUT', 'revision 必须是有效的历史版本号');
@@ -116,7 +124,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
     return memoryHistory(node.versions, a);
   }
   if (['graph.layout.get', 'graph.layout', 'graph.arrange'].includes(action)) {
-    return settingLayout(n, action, a, actor);
+    return settingLayout(n, action, a, actor, policy);
   }
   if (action === 'graph.continue') {
     const source = get(n.nodes, a.nodeId, '节点');
@@ -171,6 +179,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
     const v = get(n.nodes, a.nodeId, '节点');
     cas(v, a);
     if (action !== 'graph.restore') validateMemoryMutation(action, a);
+    const milestone = action === 'graph.update' && milestoneRequested(a, actor);
     const previous = clone(v),
       previousRevision = v.revision,
       deletedEdgeIds = [];
@@ -244,15 +253,15 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
       checkMemorySources(n, v);
     }
     const changedFields = memoryChangedFields(previous, v);
-    const changed = action === 'graph.restore' || changedFields.length > 0 || deletedEdgeIds.length > 0;
+    const changed = milestone || action === 'graph.restore' || changedFields.length > 0 || deletedEdgeIds.length > 0;
     if (changed) {
       // A legacy entry's first edit must retain its pre-edit baseline, never
       // fabricate that baseline from the already patched body.
       ensureMemoryVersions(previous, actor);
       v.versions = previous.versions;
       touch(v);
-      v.versions!.push(
-        memoryVersion(
+      v.versions = saveVersion(previous.versions, {
+        ...memoryVersion(
           v,
           actor,
           a.reason ||
@@ -262,7 +271,8 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
                 ? '删除设定'
                 : '更新设定'),
         ),
-      );
+        ...(milestone ? {milestone: true} : !batch && action === 'graph.update' ? humanEditMetadata(actor) : {}),
+      }, policy);
       touch(n);
     }
     return {
@@ -340,6 +350,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row): un
           reason: a.reason,
         },
         actor,
+        policy,
       ),
     );
   }

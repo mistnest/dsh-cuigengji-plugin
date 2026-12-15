@@ -9,7 +9,9 @@ import type {Chapter} from './sync.ts';
 import {CleanupDialog,HistoryCleanupMenu} from '../../shared/CleanupDialog.tsx';
 import type {CleanupFilter} from '../../../../workspace/cleanup/types.ts';
 
-type Version={revision:number;contentHash:string;content?:string;title:string;reason?:string;actor?:{kind?:string}};
+import {HistoryVersionControl,historyVersionLabel} from '../../shared/HistoryVersionControl.tsx';
+import type {HistoryMetadata} from '../../../../workspace/cleanup/policy.ts';
+type Version=Pick<HistoryMetadata,'pinned'|'milestone'>&{revision:number;contentHash:string;content?:string;title:string;timestamp?:string;reason?:string;actor?:{kind?:string}};
 
 export function ChapterComparison({call,novelId,chapterId,snapshot,dirty,revision,current,close,refresh,canRestore,restore,onLocate}: {
   call:FeatureCall;novelId:string;chapterId:string;snapshot:Chapter;dirty:boolean;revision:number|null;current:Chapter;close:()=>void;refresh:()=>void;canRestore:boolean;restore:(revision:number)=>Promise<void>;
@@ -38,7 +40,11 @@ export function ChapterComparison({call,novelId,chapterId,snapshot,dirty,revisio
   return <section ref={root} className="chapter-comparison prose-comparison" aria-label="修改前后对比" data-layout={narrow?'inline':layout}>
     <header className="chapter-comparison-head"><div><small>改动对比 · 只读</small><h3>{snapshot.title}</h3></div><button type="button" onClick={close}>返回正文</button></header>
     <div className="chapter-comparison-tools">
-      <label>改稿前<select aria-label="对照历史版本" value={selected??''} onChange={event=>setSelected(Number(event.target.value))}><option value="" disabled>选择版本</option>{[...versions].reverse().map(version=><option key={version.revision} value={version.revision}>v{version.revision} · {version.actor?.kind==='agent'?'AI':'作者'}{version.reason?` · ${version.reason}`:''}</option>)}</select></label>
+      <label>改稿前<select aria-label="对照历史版本" value={selected??''} onChange={event=>setSelected(Number(event.target.value))}><option value="" disabled>选择版本</option>{[...versions].reverse().map(version=><option key={version.revision} value={version.revision}>{historyVersionLabel(version)}</option>)}</select></label>
+      <HistoryVersionControl showTimestamp version={versions.find(v=>v.revision===selected)} pin={async pinned=>{
+        await call('chapter.version.pin',{novelId,chapterId,revision:selected,pinned});
+        setHistoryEpoch(n=>n+1);
+      }}/>
       <span className="chapter-comparison-arrow" aria-hidden="true">→</span><span className="chapter-comparison-current">{dirty?'当前草稿':`当前 v${snapshot.revision}`}</span>
       <div className="chapter-diff-modes"><button type="button" aria-pressed={!narrow&&layout==='side'} disabled={narrow} onClick={()=>setLayout('side')}>并排</button><button type="button" aria-pressed={narrow||layout==='inline'} onClick={()=>setLayout('inline')}>行内</button></div>
       <HistoryCleanupMenu disabled={dirty||!canRestore||history.loading||stale} selected={selected} current={current.revision} open={setCleanup}/>

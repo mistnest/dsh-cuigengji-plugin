@@ -18,11 +18,12 @@ import {settingsAction} from '../settings/actions.ts';
 import {relationAction} from '../settings/relations.ts';
 import {tavernAction} from '../settings/tavern.ts';
 import {cleanupAction} from '../cleanup/actions.ts';
+import {defaultHistoryPolicy} from '../cleanup/policy.ts';
 import {fail, get} from './records.ts';
 
 const libraryNovelActions = new Set(['novel.list', 'novel.create', 'novel.import']);
 const bindingActions = new Set(['binding.get', 'binding.set', 'novel.focus', 'guidance.get', 'guidance.set']);
-const bookHandlers = new Map<string, (novel: Novel, action: string, args: Row, actor: Row) => unknown>([
+const bookHandlers = new Map<string, (novel: Novel, action: string, args: Row, actor: Row, policy: typeof defaultHistoryPolicy) => unknown>([
   ['graph', settingsAction],
   ['edge', relationAction],
   ['planning', runPlanningAction],
@@ -37,7 +38,7 @@ function activityAction(state: Workspace, action: string, args: Row, actor: Row)
 }
 
 /** Route an operation over one loaded workspace. Only Store commits it. */
-export function executeOperation(state: Workspace, action: string, args: Row, actor: Row, {readPreset, validateProject}: {readPreset: ReadSessionPreset; validateProject: (novel: Row) => void}) {
+export function executeOperation(state: Workspace, action: string, args: Row, actor: Row, {readPreset, validateProject}: {readPreset: ReadSessionPreset; validateProject: (novel: Row) => void}, policy = defaultHistoryPolicy) {
   if (libraryNovelActions.has(action)) return libraryNovelAction(state, action, args);
   if (bindingActions.has(action)) return bindingAction(state, action, args, actor);
   if (action === 'cleanup.preview' || action === 'cleanup.apply') return cleanupAction(state, action, args as Parameters<typeof cleanupAction>[2], validateProject);
@@ -53,9 +54,9 @@ export function executeOperation(state: Workspace, action: string, args: Row, ac
   const recycledAllowed = actor.kind === 'human' && ['novel.get', 'novel.export', ...novelLifecycleActions].includes(action);
   if (novel.archived && !recycledAllowed) fail('NOVEL_RECYCLED', '作品已在回收站，请先恢复作品');
 
-  if (namespace === 'chapter' || namespace === 'volume') return manuscriptAction(novel as Parameters<typeof manuscriptAction>[0], action, args, actor);
+  if (namespace === 'chapter' || namespace === 'volume') return manuscriptAction(novel as Parameters<typeof manuscriptAction>[0], action, args, actor, policy);
   const handler = bookHandlers.get(namespace);
-  if (handler) return handler(novel, action, args, actor);
+  if (handler) return handler(novel, action, args, actor, policy);
   if (namespace === 'novel') return novelAction(state, novel, action, args, binding);
   if (action === 'creativeMemory.read') return memoryRead(novel, args);
   if (action === 'creativeMemory.update') return memoryUpdate(novel, args);

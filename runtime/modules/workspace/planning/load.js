@@ -60,6 +60,18 @@ async function loadPlanningRecords(novel, action, args, read) {
       }
     }
   }
+  const historyWrites = [
+    "planning.apply",
+    "planning.revert",
+    "planning.node.restore",
+    "planning.continue",
+    "planning.group.delete",
+    "planning.directory.move",
+    "planning.layout"
+  ];
+  if (historyWrites.includes(action) && novel.planning?.transactions.length >= 30) {
+    for (const transaction of novel.planning.transactions) await read.planningTransaction(transaction.id);
+  }
   for (const pageId of pages) await read.planningPage(pageId);
 }
 export {

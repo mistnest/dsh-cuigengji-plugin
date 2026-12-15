@@ -3,7 +3,7 @@ function needsChapterIndex(action) {
   return !["novel.update", "novel.archive", "novel.restore", "volume.list", "volume.create"].includes(action);
 }
 async function loadManuscriptRecords(novel, action, args, read) {
-  if (["chapter.get", "chapter.update", "chapter.delete", "chapter.restore", "chapter.history"].includes(action)) {
+  if (["chapter.get", "chapter.update", "chapter.delete", "chapter.restore", "chapter.history", "chapter.version.pin"].includes(action)) {
     await read.chapter(args.chapterId, action !== "chapter.get");
   }
   if (action === "chapter.move" || action === "volume.delete" || action === "chapter.search") {

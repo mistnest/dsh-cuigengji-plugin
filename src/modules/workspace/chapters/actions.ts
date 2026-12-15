@@ -3,7 +3,7 @@ import type {Row} from '../operations/record-reader.ts';
 import type {ChapterPlacement, VolumePlacement} from './order.ts';
 
 interface Versioned {revision: number; updatedAt: string}
-interface ChapterVersion {
+interface ChapterVersion extends HistoryMetadata {
   revision: number; content: string; contentHash: string; title: string; volumeId: string | null;
   order: number; deleted: boolean; timestamp: string; actor: ReturnType<typeof source>; reason: string;
 }
@@ -12,6 +12,8 @@ interface Chapter extends ChapterPlacement, Versioned {
 }
 interface Volume extends VolumePlacement, Versioned {title: string}
 interface Manuscript extends Versioned, Pick<Novel,'nodes'|'edges'> {id: string; chapters: Record<string, Chapter>; volumes: Record<string, Volume>}
+import {chapterReferences} from '../cleanup/history.ts';
+import {defaultHistoryPolicy, humanEditMetadata, milestoneRequested, pinVersion, saveVersion, type HistoryMetadata, type HistoryPolicy} from '../cleanup/policy.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {checkDirectorySnapshot, directorySnapshot, planChapterMove} from './order.ts';
 import {findProse, replaceLiteral} from './find.ts';
@@ -20,18 +22,18 @@ import {chapterMetadata} from '../queries/common.ts';
 import {markSettingsStale} from '../settings/records.ts';
 import {cas, fail, get, hash, now, record, source, text, touch} from '../operations/records.ts';
 
-function version(chapter: Chapter, actor: Row, reason?: string) {
+function version(novel: Manuscript, chapter: Chapter, actor: Row, policy: HistoryPolicy, reason?: string, metadata: HistoryMetadata = {}) {
   chapter.contentHash = hash(chapter.content);
-  chapter.versions.push({ revision: chapter.revision, content: chapter.content, contentHash: chapter.contentHash,
+  chapter.versions = saveVersion(chapter.versions, { ...metadata, revision: chapter.revision, content: chapter.content, contentHash: chapter.contentHash,
     title: chapter.title, volumeId: chapter.volumeId, order: chapter.order, deleted: chapter.deleted,
-    timestamp: now(), actor: source(actor), reason: reason || '' });
+    timestamp: now(), actor: source(actor), reason: reason || '' }, policy, value => chapterReferences(novel, chapter.id, value.revision).length > 0);
 }
 function ordering(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) fail('INVALID_INPUT', 'order 必须是有限数字');
   return value;
 }
 
-export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: Row) {
+export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: Row, policy = defaultHistoryPolicy) {
   if (action === 'volume.list') return Object.values(n.volumes).filter(v => a.includeDeleted || !v.deleted).sort((x, y) => x.order - y.order);
   if (action === 'volume.create') {
     const v = record({ title: text(a.title, 'title'), order: ordering(a.order ?? Object.keys(n.volumes).length), deleted: false });
@@ -44,8 +46,8 @@ export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: R
       const chapters = Object.values(n.chapters).filter(c => c.volumeId === v.id && !c.deleted);
       if (chapters.length && !['detach', 'delete'].includes(a.chapterPolicy)) fail('CHAPTER_POLICY_REQUIRED', '非空卷必须指定 chapterPolicy: detach 或 delete');
       for (const c of chapters) {
-        if (a.chapterPolicy === 'delete') { c.deleted = true; markSettingsStale(n, c.id, actor); } else c.volumeId = null;
-        touch(c); version(c, actor, '卷删除');
+        if (a.chapterPolicy === 'delete') { c.deleted = true; markSettingsStale(n, c.id, actor, policy); } else c.volumeId = null;
+        touch(c); version(n, c, actor, policy, '卷删除');
       }
       v.deleted = true;
     } else {
@@ -76,7 +78,7 @@ export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: R
       const next = replaceLiteral(chapter.content, query, replacement, a.matchCase);
       if (!next.count) continue;
       chapter.content = next.content; touch(chapter);
-      version(chapter, actor, '作者批量替换正文'); markSettingsStale(n, chapter.id, actor);
+      version(n, chapter, actor, policy, '作者批量替换正文'); markSettingsStale(n, chapter.id, actor, policy);
       count += next.count; changed.push(chapterMetadata(chapter));
     }
     if (changed.length) touch(n);
@@ -101,7 +103,7 @@ export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: R
   if (action === 'chapter.create') {
     if (a.volumeId && get(n.volumes, a.volumeId, '卷').deleted) fail('DELETED', '卷已删除');
     const c: Chapter = record({ contentHash: '', title: text(a.title, 'title'), volumeId: a.volumeId || null, order: ordering(a.order ?? Object.keys(n.chapters).length), content: text(a.content ?? '', 'content', true), deleted: false, versions: [] });
-    version(c, actor, a.reason); n.chapters[c.id] = c; touch(n); return chapterMetadata(c);
+    version(n, c, actor, policy, a.reason); n.chapters[c.id] = c; touch(n); return chapterMetadata(c);
   }
   if (action === 'chapter.move') {
     if (actor.kind !== 'human') fail('HUMAN_REQUIRED', '目录拖拽排序由作者操作');
@@ -112,7 +114,7 @@ export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: R
         const chapter = n.chapters[placement.id];
         if (chapter.order === placement.order && (chapter.volumeId || null) === placement.volumeId) continue;
         chapter.order = placement.order; chapter.volumeId = placement.volumeId;
-        touch(chapter); version(chapter, actor, '调整章节目录');
+        touch(chapter); version(n, chapter, actor, policy, '调整章节目录');
       }
       touch(n);
     }
@@ -130,8 +132,11 @@ export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: R
       if (a.revision !== undefined && !c.versions.some(v => v.revision === a.revision)) fail('NOT_FOUND', '历史章节版本不存在');
       return c.versions.filter(v => a.revision === undefined || v.revision === a.revision).map(({ content, ...v }) => ({ ...v, ...(a.includeContent ? { content } : {}) }));
     }
+    if (action === 'chapter.version.pin') return pinVersion(c.versions, a, actor);
+    const milestone = action === 'chapter.update' && milestoneRequested(a, actor);
     if (!['chapter.update', 'chapter.delete', 'chapter.restore'].includes(action)) fail('UNKNOWN_ACTION', action);
     cas(c, a);
+    const beforeContent = c.content, beforeTitle = c.title;
     if (action === 'chapter.delete') {
       if (a.confirm !== true) fail('CONFIRM_REQUIRED', '删除需要 confirm:true'); c.deleted = true;
     } else if (action === 'chapter.restore') {
@@ -153,7 +158,13 @@ export function manuscriptAction(n: Manuscript, action: string, a: Row, actor: R
       if (a.order !== undefined) c.order = ordering(a.order);
       if (a.volumeId !== undefined) { if (a.volumeId && get(n.volumes, a.volumeId, '卷').deleted) fail('DELETED', '卷已删除'); c.volumeId = a.volumeId || null; }
     }
-    touch(c); version(c, actor, a.reason); markSettingsStale(n, c.id, actor); touch(n); return chapterMetadata(c);
+    touch(c);
+    version(n, c, actor, policy, a.reason, milestone ? {milestone: true}
+      : action === 'chapter.update' ? humanEditMetadata(actor) : {});
+    if (action !== 'chapter.update' || c.content !== beforeContent || c.title !== beforeTitle) {
+      markSettingsStale(n, c.id, actor, policy);
+    }
+    touch(n); return chapterMetadata(c);
   }
   fail('UNKNOWN_ACTION', `未知操作：${action}`);
 }

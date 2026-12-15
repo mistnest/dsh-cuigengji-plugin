@@ -103,7 +103,8 @@ function PlanningEditor({
     [referenceQuery, setReferenceQuery] = useState(''),
     [editing, setEditing] = useState(dirty),
     [comparing, setComparing] = useState(false),
-    [edgeManagerOpen, setEdgeManagerOpen] = useState(false);
+    [edgeManagerOpen, setEdgeManagerOpen] = useState(false),
+    [copyNotice, setCopyNotice] = useState('');
   const [threadText, setThreadText] = useState(value.threads.join(', '));
   useEffect(() => setThreadText(value.threads.join(', ')), [base]);
   const set = (key: keyof PlanningNode, v: unknown) => change((old) => ({ ...old, [key]: v }));
@@ -269,7 +270,15 @@ function PlanningEditor({
             </button>
             <button
               type="button"
-              onClick={() => run(() => navigator.clipboard.writeText(`规划：${value.title} [规划节点: ${id}]`))}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(`规划：${value.title} [规划节点: ${id}]`);
+                  setCopyNotice('已复制节点引用');
+                  setTimeout(() => setCopyNotice((prev) => (prev === '已复制节点引用' ? '' : prev)), 2500);
+                } catch {
+                  setCopyNotice('复制失败，请检查剪贴板权限');
+                }
+              }}
             >
               复制节点引用
             </button>
@@ -311,6 +320,11 @@ function PlanningEditor({
           </div>
         </details>
       </DetailActions>
+      {copyNotice && (
+        <p className="notice" role="status">
+          {copyNotice}
+        </p>
+      )}
       {remoteChanged && <p className="notice">作品有新修改，输入已保留。保存时会合并互不影响的内容。</p>}
       {cacheError && (
         <p className="notice error" role="alert">
@@ -580,9 +594,10 @@ function PlanningEditor({
             <button
               type="button"
               disabled={busy || !target}
-              onClick={() =>
-                transact([{ op: 'edge.create', value: { from: id, to: target, type: 'next' } }], '建立剧情关系')
-              }
+              onClick={async () => {
+                const ok = await transact([{ op: 'edge.create', value: { from: id, to: target, type: 'next' } }], '建立剧情关系');
+                if (ok) setTarget('');
+              }}
             >
               连接
             </button>

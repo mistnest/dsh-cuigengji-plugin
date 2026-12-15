@@ -51,7 +51,7 @@ try {
   await shot('welcome-library-1200');
   await page.getByLabel('查找作品',{exact:true}).fill(book.title);
   await expect(page.locator('.welcome-book')).toHaveCount(1);
-  await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与备份');await page.getByRole('button',{name:'数据管理',exact:false}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与存储');await page.getByRole('button',{name:'数据管理',exact:false}).click();
   await expect(page.getByRole('heading',{name:'导入 / 导出',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'‹ 返回设置',exact:true}).click();await page.getByRole('button',{name:'关闭设置',exact:true}).click();
   await expect(page.getByRole('heading',{name:'故事，等你继续。'})).toBeVisible();
@@ -61,7 +61,7 @@ try {
   expect(await call('binding.get')).toEqual(initialFocus);
   await openMenu('作品首页');
   expect(await call('binding.get')).toEqual(initialFocus);
-  await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与备份');await page.getByRole('button',{name:'数据管理',exact:false}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与存储');await page.getByRole('button',{name:'数据管理',exact:false}).click();
   await page.getByRole('button',{name:'‹ 返回设置',exact:true}).click();await page.getByRole('button',{name:'关闭设置',exact:true}).click();
    await page.getByLabel('查找作品',{exact:true}).fill(book.title);await page.getByRole('button',{name:'打开作品 '+book.title,exact:true}).click();
   await page.getByRole('button',{name:'设定',exact:true}).click();

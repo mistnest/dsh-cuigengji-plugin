@@ -76,7 +76,7 @@ export const managementStyles = `
 .cuigengji .cm-empty-surface p {margin:0 0 16px;font-size:13px;color:var(--cg-muted);line-height:1.75;}
 .cuigengji .cm-empty-actions {display:flex;gap:8px;flex-wrap:wrap;}
 .cuigengji .cm-empty-actions button {min-height:32px;padding:5px 12px;font-size:12px;}
-@container(max-width:759px){.cuigengji .creative-memory-layout.has-outline {display:block;} .cuigengji .creative-memory-outline {display:none;} .cuigengji .cm-toc-popover {display:block;} .cuigengji .creative-memory-bar {padding:8px 14px;min-height:46px;} .cuigengji .cm-status {display:none;} .cuigengji .creative-memory-document {padding:16px 14px 32px;}}
+@container(max-width:759px){.cuigengji .creative-memory-layout.has-outline {display:block;} .cuigengji .creative-memory-outline {display:none;} .cuigengji .cm-toc-popover {display:block;flex:none;} .cuigengji .creative-memory-bar {padding:8px 14px;min-height:46px;} .cuigengji .cm-bar-leading {flex:1 0 auto;flex-wrap:wrap;} .cuigengji .cm-bar-actions {flex-wrap:wrap;} .cuigengji .cm-status:not(.is-important) {display:none;} .cuigengji .creative-memory-document {padding:16px 14px 32px;}}
 .cuigengji .management-current-work {padding-bottom:18px;}
 .cuigengji .management-current-work>button {flex:none;white-space:nowrap;}
 .cuigengji .management-view-switch {display:flex;gap:4px;padding:3px;border:1px solid var(--cg-line);border-radius:9px;background:var(--cg-paper);}

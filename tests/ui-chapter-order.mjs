@@ -81,6 +81,7 @@ try {
     await expect.poll(() => group(volumeId).locator('.chapter-item').evaluateAll(items => items.map(item => item.dataset.chapterId))).toEqual(ids);
   };
   const startDrag = async id => {
+    await expect(page.locator('.directory-sort-note')).toHaveCount(0);
     await row(id).scrollIntoViewIfNeeded(); const box = await row(id).boundingBox();
     await page.mouse.move(box.x + 32, box.y + box.height / 2); await page.mouse.down();
     await page.mouse.move(box.x + 44, box.y + box.height / 2, {steps: 3});
@@ -119,9 +120,11 @@ try {
   await page.mouse.up();
   await expect.poll(() => order(volumes[0].id)).toEqual([second.id,third.id,first.id]);
   await expect.poll(() => visibleOrder(volumes[0].id)).toEqual([first.id,third.id,second.id]);
+  await expect(page.locator('.directory-sort-note')).toHaveCount(0);
   await row(first.id).locator('.chapter-open').focus();await page.keyboard.press('Alt+ArrowDown');
   await expect.poll(() => order(volumes[0].id)).toEqual([second.id,first.id,third.id]);
   await expect.poll(() => visibleOrder(volumes[0].id)).toEqual([third.id,first.id,second.id]);
+  await expect(page.locator('.directory-sort-note')).toHaveCount(0);
   await page.keyboard.press('Alt+ArrowUp');
   await expect.poll(() => order(volumes[0].id)).toEqual([second.id,third.id,first.id]);
   await startDrag(first.id);await overRow(second.id,true);

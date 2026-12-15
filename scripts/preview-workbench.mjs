@@ -19,7 +19,7 @@ const store=libraries.proxy('store'),workData=libraries.proxy('workData'),transf
 await libraries.current.maintenance.ensureReady();
 const externalRoot=directory+'-external';
 const external=createExternalAccess(libraries,{root:externalRoot,connectorPath:resolve(root,'src/modules/access/mcp/external-server.ts')});
-const actor={kind:'human',sessionId:'production-preview'};
+const actor={kind:'human',sessionId:'production-preview',workbench:true};
 let layoutFault=process.argv.includes('--fail-layout-once')?'before':process.argv.includes('--lose-layout-response-once')?'after':null;
 let novelId;
 const welcome=process.argv.includes('--welcome'),empty=process.argv.includes('--empty');
@@ -63,7 +63,7 @@ const server=createServer(async(req,res)=>{
       const transferMethod={'transfer.catalog':'catalog','transfer.inspect':'inspect','transfer.preview':'preview','transfer.import':'import','transfer.exportPreview':'exportPreview','transfer.export':'export'}[action];
       if(args.__libraryRoot&&args.__libraryRoot!==store.root)throw new Error('作品库已切换，请刷新后重试');
       delete args.__libraryRoot;
-      const handle=async()=>action.startsWith('usage.')?usage.dispatch(action,args):action==='settings.get'?{dataRoot:store.root}:transferMethod?await transfer[transferMethod](args,acting):action==='legacy.preview'?convertLegacyExport(args.input):method?await workData[method](args.backup):await store.dispatch(action,args,acting);
+      const handle=async()=>action.startsWith('usage.')?usage.dispatch(action,args):action==='settings.get'?{dataRoot:store.root,historyPolicy:await store.dispatch(action,args,acting)}:transferMethod?await transfer[transferMethod](args,acting):action==='legacy.preview'?convertLegacyExport(args.input):method?await workData[method](args.backup):await store.dispatch(action,args,acting);
       const result=action.startsWith('external.')?await external[{'external.status':'status','external.create':'create','external.update':'update','external.revoke':'revoke','external.records':'records'}[action]](args):action==='library.status'?await libraries.status():action==='library.pick'?{path:null,manual:true}:action==='library.inspect'?await libraries.inspect(args.path):action==='library.restoreIndex'?await libraries.use(()=>libraries.current.store.restoreIndexCopy(args.confirm===true)):action==='library.change'?await libraries.change(args):await libraries.use(handle);
       if(layout&&layoutFault==='after'){layoutFault=null;throw new Error('试用：模拟布局已提交但响应丢失');}
       res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;

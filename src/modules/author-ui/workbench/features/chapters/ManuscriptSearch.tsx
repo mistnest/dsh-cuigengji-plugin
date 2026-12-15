@@ -24,17 +24,23 @@ const message=(error:unknown)=>error instanceof Error?error.message:String(error
 export function ManuscriptSearch(props:Props) {
   const {options:o,chapter,call,novelId,edit,target}=props;
   const active=useSurfaceActivity();
-  const [remote,setRemote]=useState<{key:string;value:ProseSearch}|null>(null),[loading,setLoading]=useState(false);
-  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[working,setWorking]=useState(false),[preview,setPreview]=useState<Preview|null>(null);
-  const input=useRef<HTMLInputElement>(null),latest=useRef(props),pendingPick=useRef<number|null>(null);
+  const [remote,setRemote]=useState<{key:string;value:ProseSearch}|null>(null),[loading,setLoading]=useState(false),[retryCount,setRetryCount]=useState(0);
+  const crossChapterReplaced=Boolean(target?.replacement!==undefined&&target.chapterId===chapter.id);
+  const [error,setError]=useState(''),[notice,setNotice]=useState(()=>crossChapterReplaced?'已替换当前匹配 · Ctrl+Z 可撤销':''),[working,setWorking]=useState(false),[preview,setPreview]=useState<Preview|null>(null);
+  const input=useRef<HTMLInputElement>(null),latest=useRef(props),pendingPick=useRef<number|null>(null),skipInitialFocus=useRef(crossChapterReplaced);
   const floating=useFloatingSearch(o.position,position=>edit({position}),active);
   latest.current=props;
   const key=JSON.stringify([o.query,o.matchCase,o.scope,o.offset]);
   const local=useMemo(()=>findProse([chapter],o.query,o.matchCase,o.offset),[chapter.content,chapter.title,chapter.revision,o.query,o.matchCase,o.offset]);
   const result=o.scope==='chapter'?local:remote?.key===key?remote.value:null;
   const disabled=props.busy||working;
-  useEffect(()=>{if(active){input.current?.focus({preventScroll:true});input.current?.select();}},[o.focus,active]);
-  useEffect(()=>{setPreview(null);setError('');setNotice('');pendingPick.current=null;},[o.query,o.replacement,o.matchCase,o.scope]);
+  useEffect(()=>{
+    if(!active)return;
+    if(skipInitialFocus.current){skipInitialFocus.current=false;return;}
+    input.current?.focus({preventScroll:true});input.current?.select();
+  },[o.focus,active]);
+  const firstReset=useRef(true);
+  useEffect(()=>{if(firstReset.current){firstReset.current=false;return;}setPreview(null);setError('');setNotice('');pendingPick.current=null;},[o.query,o.replacement,o.matchCase,o.scope]);
   useEffect(()=>{
     if(!active||o.scope!=='novel'||!o.query){setLoading(false);return;}
     let live=true;
@@ -49,7 +55,7 @@ export function ManuscriptSearch(props:Props) {
       finally{if(live)setLoading(false);}
     })(),220);
     return()=>{live=false;clearTimeout(timer);};
-  },[active,call,novelId,key,props.stamp,chapter.content,chapter.revision]);
+  },[active,call,novelId,key,props.stamp,chapter.content,chapter.revision,retryCount]);
   useEffect(()=>{if(result&&o.offset>0&&result.total<=o.offset)edit({offset:Math.max(0,Math.floor((result.total-1)/60)*60)});},[result?.total,o.offset]);
   const selected=result?.matches.findIndex(match=>match.chapterId===target?.chapterId&&match.start===target.start)??-1;
   const jump=(match:ProseMatch)=>{
@@ -123,7 +129,7 @@ export function ManuscriptSearch(props:Props) {
       <div className="manuscript-search-options"><select aria-label="正文查找范围" value={o.scope} disabled={disabled} onChange={e=>update({scope:e.target.value as SearchOptions['scope']})}><option value="chapter">当前章节</option><option value="novel">整本作品</option></select><label><input type="checkbox" checked={o.matchCase} disabled={disabled} onChange={e=>update({matchCase:e.target.checked})}/>区分大小写</label></div>
       {o.mode==='replace'&&<div className="manuscript-replace-actions"><button type="button" disabled={disabled||loading||!current||chapter.deleted} onClick={singleReplace}>替换当前</button><button type="button" disabled={disabled||loading||!result?.total||chapter.deleted} onClick={()=>void makePreview()}>全部替换…</button></div>}
     </div>
-    {error&&<p className="manuscript-search-error" role="alert">{error}<button type="button" disabled={disabled} onClick={()=>{setError('');props.refresh();}}>重新查找</button></p>}
+    {error&&<p className="manuscript-search-error" role="alert">{error}<button type="button" disabled={disabled} onClick={()=>{setError('');setRetryCount(n=>n+1);props.refresh();}}>重新查找</button></p>}
     {notice&&<p className="manuscript-search-notice" role="status">{notice}</p>}
     {preview?<section className="manuscript-replace-preview" aria-label="正文替换预览">
       <div className="manuscript-search-summary"><strong>替换预览</strong><span>{preview.result.total} 处 · {preview.result.chapters.length} 章</span></div>

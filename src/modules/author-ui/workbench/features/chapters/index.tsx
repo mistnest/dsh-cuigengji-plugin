@@ -18,12 +18,13 @@ import type {ProseMatch} from '../../../../workspace/chapters/find.ts';
 import type {CleanupSelection} from '../../../../workspace/cleanup/types.ts';
 import type {GroupItem} from '../../shared/groups.tsx';
 
-type ChapterWorkspaceProps = FeatureServices & Pick<EditorProps, 'onTransfer' | 'onLocate'>;
+import type {ReferenceTarget} from '../../shell/useWorkbenchNavigation.ts';
+type ChapterWorkspaceProps = FeatureServices & Pick<EditorProps, 'onTransfer' | 'onLocate'> & {referenceTarget?:ReferenceTarget|null};
 type ChapterItem = Parameters<typeof useChapterReorder>[0]['chapters'][number];
 type Volume = {id: string; title: string; order: number; revision: number};
 type RecycledChapter = {id: string; title: string; revision: number; targetRevision?: number; wasCurrent?: boolean};
 
-export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate }: ChapterWorkspaceProps) {
+export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate, referenceTarget }: ChapterWorkspaceProps) {
   const scope=useDraftScope();
   const [undo,setUndo]=useState<RecycledChapter|null>(null);
   const [cleanup,setCleanup]=useState<CleanupSelection|null>(null),[trashChecked,setTrashChecked]=useState<string[]>([]);
@@ -35,6 +36,9 @@ export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate 
   const [id,setId] = usePreference(`${novelId}:chapter`, '');
   const [directory,setDirectory] = usePreference(`${novelId}:directory-open`,!id), [query,setQuery] = useState(''), [deleted,setDeleted] = useState(false);
   const [directoryCollapsed,setDirectoryCollapsed] = usePreference(`${novelId}:directory-collapsed`,!preferences.directory);
+  useEffect(()=>{
+    if(referenceTarget){setId(referenceTarget.id);setDirectory(false);setCreating(false);}
+  },[referenceTarget?.token]);
   const [collapsed,setCollapsed]=usePreference<Record<string,boolean>>(`${novelId}:collapsed-volumes`,{});
   const [displayOrder,setDisplayOrder]=usePreference(`${novelId}:chapter-display-order`,'desc');
   const descending=displayOrder!=='asc';
@@ -83,7 +87,7 @@ export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate 
       <div className="directory-header">
       <div className="row directory-heading">{deleted&&<button className="icon-button" aria-label="返回章节目录" onClick={()=>setDeleted(false)}>‹</button>}<h2 className="grow">{deleted?'回收站':'目录'}</h2>{!deleted&&<DirectoryOrderControl descending={descending} disabled={busy||reorder.saving||!!reorder.drag} toggle={()=>setDisplayOrder(descending?'asc':'desc')}/>}<button className="icon-button" aria-label={directoryCollapsed?'展开章节目录':'收起章节目录'} title={directoryCollapsed?'展开章节目录':'收起章节目录'} onClick={()=>setDirectoryCollapsed(v=>!v)}>{directoryCollapsed?'›':'‹'}</button>{!deleted&&<button className="primary" onClick={create} disabled={busy}>＋ 章节</button>}</div>
       <div className="directory-summary"><span>{deleted?`回收站 ${trash.length} 章`:`${live.length} 章 · ${totalWords} 字`}</span>{reorder.saving&&<span className="directory-sort-note">保存顺序…</span>}</div>
-      <div className="directory-search"><input className="search" aria-label="搜索章节" placeholder="搜索章节名称" value={query} onChange={e=>setQuery(e.target.value)}/>{!deleted&&<button className="directory-new-volume" disabled={busy} aria-label="新建卷" onClick={async()=>{const title=await ask('新卷名称');if(title)run(()=>call('volume.create',{novelId,title}));}}>＋ 卷</button>}</div>
+      <div className="directory-search"><input className="search" aria-label="搜索章节" placeholder="搜索章节名称" value={query} onChange={e=>setQuery(e.target.value)}/>{!deleted&&<button className="directory-new-volume" disabled={busy} aria-label="新建卷" onClick={async()=>{const title=(await ask('新卷名称'))?.trim();if(title)run(()=>call('volume.create',{novelId,title}));}}>＋ 卷</button>}</div>
       {deleted&&trash.length>0&&<div className="trash-toolbar"><label><input type="checkbox" aria-label="全选当前搜索的回收章节" disabled={busy||!visibleTrash.length} checked={visibleTrash.length>0&&visibleTrash.every(c=>trashChecked.includes(c.id))} onChange={e=>setTrashChecked(old=>e.target.checked?[...new Set([...old,...visibleTrash.map(c=>c.id)])]:old.filter(id=>!visibleTrash.some(c=>c.id===id)))}/>全选{query?'搜索结果':''}</label><div><button className="danger" disabled={busy||!trashChecked.length} onClick={()=>setCleanup({scope:'chapter-trash',novelId,ids:trashChecked})}>删除所选{trashChecked.length?` (${trashChecked.length})`:''}</button><button className="danger" disabled={busy} onClick={()=>setCleanup({scope:'chapter-trash',novelId})}>清空回收站</button></div></div>}
       </div>
       <ResourceState resource={resource}>
@@ -91,8 +95,8 @@ export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate 
         {query && !(deleted?trash:live).some(c=>c.title.includes(query)) && <p className="empty">没有匹配的章节</p>}
         {deleted?visibleTrash.map(c=><DirectoryRow key={c.id} chapter={c} selected={c.id===id} disabled={busy} open={()=>select(c)} remove={()=>{}} restore={()=>restore(c)} purge={()=>setCleanup({scope:'chapter-trash',novelId,ids:[c.id]})} checked={trashChecked.includes(c.id)} onCheck={checked=>setTrashChecked(old=>checked?[...new Set([...old,c.id])]:old.filter(id=>id!==c.id))}/>):groups.map(v=>{const items=displayedChapters.filter(c=>(c.volumeId||null)===v.id && c.title.includes(query)),folded=collapsed[v.id||'none']&&!query,indicator=reorder.drag?.indicator,groupDrop=indicator?.kind==='group'&&indicator.volumeId===v.id;if(!items.length&&!v.id&&!reorder.drag)return null;return <section className={`volume-group ${groupDrop&&folded?'chapter-drop-group':''}`} data-chapter-volume={v.id||''} key={v.id||'none'}>
           <div className="row compact"><button className="volume-toggle grow" aria-expanded={!collapsed[v.id||'none']||!!query} onClick={()=>setCollapsed(old=>({...old,[v.id||'none']:!old[v.id||'none']}))}>{collapsed[v.id||'none']&&!query?'▸':'▾'} {v.title} <small>{items.length}</small></button>{v.id&&<details className="menu"><summary aria-label={`${v.title}设置`}>···</summary><div className="menu-panel">
-            <button disabled={busy} onClick={async()=>{const title=await ask('卷名称',v.title);if(title)run(()=>call('volume.update',{novelId,volumeId:v.id,title,expectedRevision:v.revision}));}}>改名</button>
-            <button disabled={busy} onClick={()=>onTransfer({mode:'export',selection:{kind:'chapters',novelId,volumeIds:[v.id]}})}>导出这卷</button><button disabled={busy} onClick={async()=>{const value=await ask('卷排序（数字越小越靠前）',String(v.order));if(value!==null)run(()=>call('volume.update',{novelId,volumeId:v.id,order:Number(value),expectedRevision:v.revision}));}}>调整顺序</button>
+            <button disabled={busy} onClick={async()=>{const title=(await ask('卷名称',v.title))?.trim();if(title)run(()=>call('volume.update',{novelId,volumeId:v.id,title,expectedRevision:v.revision}));}}>改名</button>
+            <button disabled={busy} onClick={()=>onTransfer({mode:'export',selection:{kind:'chapters',novelId,volumeIds:[v.id]}})}>导出这卷</button><button disabled={busy} onClick={async()=>{const value=await ask(descending?'卷排序（数字越小越靠近开篇；当前最新在前）':'卷排序（数字越小越靠前）',String(v.order));if(value===null)return;const trimmed=value.trim();if(!trimmed||!Number.isFinite(Number(trimmed))){void run(async()=>{throw new Error('请输入有效的排序数字');});return;}run(()=>call('volume.update',{novelId,volumeId:v.id,order:Number(trimmed),expectedRevision:v.revision}));}}>调整顺序</button>
             <button className="danger" disabled={busy} onClick={async()=>{if(await confirm(`删除卷“${v.title}”？章节将保留在未分卷。`))run(()=>call('volume.delete',{novelId,volumeId:v.id,expectedRevision:v.revision,confirm:true,chapterPolicy:'detach'}));}}>删除卷</button>
           </div></details>}</div>
           {groupDrop&&!folded&&indicator.edge==='start'&&<div className="chapter-drop-end" aria-hidden="true"/>}
@@ -109,7 +113,7 @@ export function Chapters({ call, novelId, tick, run, busy, onTransfer, onLocate 
     {narrow ? directory&&<DirectoryDrawer close={()=>setDirectory(false)}>{directoryContent}</DirectoryDrawer> : directoryContent}
     <main className="chapter-main">
       {id&&<div key={`${novelId}:${id}`} className="chapter-document" role="region" aria-label="当前章节"><ChapterLoader {...{call,novelId,run,busy,volumes,onTransfer,onLocate,search,editSearch,searchTarget,locate,prepareSearch}} searchStamp={live.map(c=>`${c.id}:${c.revision}`).join(',')} onSaved={refresh} chapterId={id} latest={chapters.find(c=>c.id===id)} back={()=>setDirectory(true)}/></div>}
-      {!id&&<div className="empty"><h2>选择一章，继续写作</h2><p>从目录打开章节，或新建一章。</p><button onClick={()=>setDirectory(true)}>打开目录</button></div>}
+      {!id&&<div className="empty"><h2>选择一章，继续写作</h2><p>从目录打开章节，或新建一章。</p><button onClick={()=>{setDirectory(true);setDirectoryCollapsed(false);}}>打开目录</button></div>}
     </main>
     {cleanup&&<CleanupDialog call={call} onLocate={onLocate} selection={cleanup} close={()=>setCleanup(null)} onCleaned={()=>{setTrashChecked([]);setUndo(null);refresh();void call('chapter.list',{novelId,includeDeleted:true}).then(items=>{if(id&&!items.some((c:ChapterItem)=>c.id===id))setId('');}).catch(()=>{});}}/>}
   </div>;

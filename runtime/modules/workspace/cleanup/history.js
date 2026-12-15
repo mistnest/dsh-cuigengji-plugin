@@ -21,6 +21,7 @@ const getNovel = (state, id) => {
   if (!id || !own(state.novels, id)) return fail("NOT_FOUND", "\u76EE\u6807\u4F5C\u54C1\u4E0D\u5B58\u5728");
   return state.novels[id];
 };
+const indexedSettingHistories = /* @__PURE__ */ new WeakMap();
 function chapterReferences(novel, chapterId, revision) {
   const result = [], seen = /* @__PURE__ */ new Set();
   const add = (ref) => {
@@ -31,7 +32,8 @@ function chapterReferences(novel, chapterId, revision) {
     }
   };
   const matches = (ref) => ref?.chapterId === chapterId && (revision === void 0 || ref.revision === revision);
-  for (const node of Object.values(novel.nodes || {})) for (const snapshot of [node, ...node.versions || []]) {
+  const indexedHistories = indexedSettingHistories.get(novel);
+  for (const node of Object.values(novel.nodes || {})) for (const snapshot of [node, ...node.versions || indexedHistories?.[node.id] || []]) {
     if ((snapshot.sources || []).some(matches)) add({ kind: "memory", id: node.id, title: node.name, revision: snapshot.revision, locatable: !node.deleted });
   }
   for (const edge of Object.values(novel.edges || {})) if ((edge.sources || []).some(matches)) add({ kind: "relation", id: edge.id, title: edge.name || "\u4EBA\u7269\u5173\u7CFB" });
@@ -89,17 +91,18 @@ function previewCleanup(state, selection) {
         const refs = selection.scope === "chapter-history" ? chapterReferences(novel, current.id, v.revision) : [];
         const isCurrent = v.revision === current.revision || selection.scope === "memory-history" && index === 0;
         const selected = filter.mode === "selected" ? filter.revisions.includes(v.revision) : filter.mode === "keep" ? index >= filter.count : !!time && new Date(time).getTime() < (/* @__PURE__ */ new Date(filter.date + "T00:00:00")).getTime();
-        return { id: String(v.revision), title: `v${v.revision}`, revision: v.revision, time, selected, protected: isCurrent || refs.length > 0, reason: isCurrent ? "\u5F53\u524D\u7248\u672C" : refs.length ? "\u4ECD\u88AB\u5F15\u7528" : void 0, references: refs };
+        const reason = v.pinned ? "\u5DF2\u56FA\u5B9A" : isCurrent ? "\u5F53\u524D\u7248\u672C" : refs.length ? "\u4ECD\u88AB\u5F15\u7528" : v.milestone ? "\u91CC\u7A0B\u7891" : void 0;
+        return { id: String(v.revision), title: `v${v.revision}`, revision: v.revision, time, selected, protected: Boolean(reason), reason, references: refs };
       });
     }
   }
   return { scope: selection.scope, title, rows, token: hash({ selection, fingerprint }), count: rows.filter((r) => r.selected && !r.protected).length, protectedCount: rows.filter((r) => r.selected && r.protected).length, unit: selection.scope === "novel-trash" ? "\u90E8\u4F5C\u54C1" : selection.scope === "chapter-trash" ? "\u4E2A\u7AE0\u8282" : "\u4E2A\u7248\u672C" };
 }
-function prunePlanning(novel, nodeId, revisions) {
+function prunePlanning(novel, nodeId, revisions, stamp2 = true) {
   for (const transaction of novel.planning.transactions) for (const change of transaction.changes) if (change.collection === "nodes" && change.id === nodeId) {
     for (const side of ["before", "after"]) if (change[side] && revisions.has(change[side].revision)) change[side] = { id: nodeId, revision: change[side].revision, pruned: true };
   }
-  novel.planning.sequence++;
+  if (stamp2) novel.planning.sequence++;
 }
 function applyCleanup(state, selection, preview) {
   const ids = preview.rows.filter((r) => r.selected && !r.protected).map((r) => r.id);
@@ -141,6 +144,9 @@ function prepareCleanup(state, args) {
 }
 export {
   applyCleanup,
+  chapterReferences,
+  indexedSettingHistories,
   prepareCleanup,
-  previewCleanup
+  previewCleanup,
+  prunePlanning
 };

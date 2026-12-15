@@ -39,7 +39,7 @@ try{
   await page.setViewportSize({width:360,height:780});await showOrganization(page);await row.getByRole('button').click();await expect(page.getByRole('dialog',{name:'内容组织',exact:true})).toBeVisible();await expect(page.locator('.workspace-detail')).toHaveCount(0);
   await row.getByRole('button').dblclick();await expect(page.locator('.workspace-detail')).toBeVisible();await page.getByRole('button',{name:'‹ 返回设定',exact:true}).click();await page.setViewportSize({width:1440,height:1000});await showOrganization(page);
   await page.screenshot({path:join(shots,'settings-tree.png')});
-  const openData=async()=>{await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与备份');};
+  const openData=async()=>{await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与存储');};
   const dialog=page.getByRole('dialog',{name:'设置',exact:true});await openData();
   await dialog.getByRole('button',{name:'新建空作品库',exact:false}).click();const target=join(scratch,'empty');
   await dialog.getByLabel('目标作品库目录').fill(target);await dialog.getByRole('button',{name:'检查目标目录',exact:true}).click();await expect(dialog).toContainText('目标文件夹为空');

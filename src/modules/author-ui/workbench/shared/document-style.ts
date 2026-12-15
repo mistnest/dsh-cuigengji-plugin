@@ -49,10 +49,10 @@ body[data-ds-dark-theme] .cuigengji .detail-status-pill.status-idea {color:#eba0
 .cuigengji .workspace-detail .document-heading .document-summary {margin:12px 0 0;padding:9px 12px;border-radius:8px;background:var(--cg-canvas);border-left:2.5px solid color-mix(in srgb,var(--cg-accent) 50%,var(--cg-line));font-size:13.5px;line-height:1.75;color:var(--cg-muted);white-space:pre-wrap;}
 
 /* Click-to-edit prose surface */
-.cuigengji .detail-prose-editable {position:relative;margin:0 -10px 24px;padding:8px 10px;border-radius:10px;border:1px solid transparent;cursor:text;transition:background 140ms,border-color 140ms;}
+.cuigengji .detail-prose-editable {position:relative;margin:10px -10px 24px;padding:10px 12px;border-radius:10px;border:1px solid transparent;cursor:text;transition:background 140ms,border-color 140ms;}
 .cuigengji .detail-prose-editable:hover {background:color-mix(in srgb,var(--cg-ink) 1.8%,var(--cg-paper));border-color:color-mix(in srgb,var(--cg-line) 80%,transparent);}
 .cuigengji .detail-prose-editable .document-body {margin:0;}
-.cuigengji .detail-prose-edit-hint {position:absolute;top:8px;right:10px;display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;border:1px solid var(--cg-line);background:var(--cg-paper);color:var(--cg-muted);font-size:11px;opacity:0;pointer-events:none;transition:opacity 140ms,transform 140ms;transform:translateY(-2px);}
+.cuigengji .detail-prose-edit-hint {position:absolute;top:-11px;right:10px;z-index:2;display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;border:1px solid var(--cg-line);background:var(--cg-paper);color:var(--cg-muted);font-size:11px;line-height:1.3;box-shadow:0 2px 6px color-mix(in srgb,var(--cg-ink) 6%,transparent);opacity:0;pointer-events:none;transition:opacity 140ms,transform 140ms;transform:translateY(2px);}
 .cuigengji .detail-prose-edit-hint .app-icon {width:11px;height:11px;}
 .cuigengji .detail-prose-editable:hover .detail-prose-edit-hint {opacity:1;transform:translateY(0);}
 .cuigengji .document-empty.is-clickable-empty {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;margin:0 0 22px;border:1px dashed var(--cg-line);border-radius:10px;background:var(--cg-canvas);cursor:text;transition:border-color 140ms,background 140ms;}

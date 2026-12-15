@@ -33,11 +33,11 @@ try{
  await expect(selectedPlanningPage(page)).toContainText('港口篇');await expect(page.locator('.planning-card')).toHaveCount(0);
  const pageId=(await call('planning.pages',{novelId})).find(p=>p.name==='港口篇').id;
  const canvas=page.locator('.planning-canvas-scroll');
- const context=async(x=80,y=85)=>{await expect(page.getByRole('button',{name:'＋ 情节',exact:true})).toBeEnabled();await expect(page.locator('.graph-status [role=status]')).toHaveCount(0);await canvas.click({button:'right',position:{x,y}});await expect(page.getByRole('menu',{name:'画布操作'})).toBeVisible();};
+ const context=async(x=340,y=120)=>{await expect(page.getByRole('button',{name:'＋ 情节',exact:true})).toBeEnabled();await expect(page.locator('.graph-status [role=status]')).toHaveCount(0);await canvas.click({button:'right',position:{x,y}});await expect(page.getByRole('menu',{name:'画布操作'})).toBeVisible();};
  await context();await page.getByRole('menuitem',{name:'新建情节',exact:true}).click();await page.getByLabel('情节标题',{exact:true}).fill('抵达港口');await page.getByLabel('情节摘要',{exact:true}).fill('独立新情节');await page.locator('.canvas-draft').getByRole('button',{name:'创建',exact:true}).click();
  await expect(page.locator('.planning-card')).toHaveCount(1);await expect(page.locator('.planning-card')).toContainText('抵达港口');
  const scene=(await call('planning.list',{novelId,pageId})).items[0];expect(scene.position.x).toBeGreaterThanOrEqual(32);expect((await call('planning.list',{novelId,pageId:null})).total).toBe(1);
- await context(400,80);await page.getByRole('menuitem',{name:'文字批注',exact:true}).click();let dialog=page.locator('.canvas-draft');
+ await context(640,120);await page.getByRole('menuitem',{name:'文字批注',exact:true}).click();let dialog=page.locator('.canvas-draft');
  await dialog.getByLabel('便签标题',{exact:true}).fill('待讨论的动机');await dialog.getByLabel('批注内容',{exact:true}).fill('人物主动赴约，还是受到威胁？\n这是一条待讨论的问题。');await dialog.getByRole('button',{name:'创建',exact:true}).click();await page.getByRole('button',{name:'打开批注 待讨论的动机',exact:true}).dblclick();dialog=page.locator('.decoration-inline-editor');await dialog.locator('summary').filter({hasText:'外观'}).click();await dialog.getByLabel('批注底色').selectOption('sky');await dialog.getByLabel('批注字体').selectOption('serif');await dialog.getByLabel('批注字号').selectOption('24');await dialog.getByRole('button',{name:'完成',exact:true}).click();
  await expect(page.locator('.decoration-note')).toContainText('待讨论的动机');await expect(page.locator('.decoration-note')).toHaveCSS('font-size','24px');
  const note=(await call('planning.decorations',{novelId,pageId})).items[0];

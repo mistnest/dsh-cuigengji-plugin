@@ -15,7 +15,8 @@ import type {
 import { catalog, copy, counts, fail, hash, checkIds, own } from '../../workspace/transfer/model.ts';
 import { dataPackage, selectProjects, type Slice } from '../../workspace/transfer/packages.ts';
 import { recognize, inspection, type Recognized } from '../../workspace/transfer/recognize.ts';
-import { copyInto, copyWork } from '../../workspace/transfer/copy.ts';
+import { copyInto, copyWork, extractCreativeMemory } from '../../workspace/transfer/copy.ts';
+import { memoryText } from '../../workspace/creative-memory/document.ts';
 import { validateSharedPlans } from '../../workspace/novels/legacy/legacy.ts';
 
 interface Plan {
@@ -65,16 +66,52 @@ export class TransferService {
   }
   inspect({ file, options = {} }: { file: TransferFile; options?: ImportOptions }) {
     const value = this.validate(recognize(file, options));
-    return inspection(
-      options.intent === 'preset'
-        ? { ...value, projects: value.projects.filter((n) => n.preset), restorable: false }
-        : value,
-    );
+    if (options.intent === 'preset')
+      return inspection({ ...value, kind: 'preset', projects: value.projects.filter((n) => n.preset), restorable: false });
+    if (options.intent === 'creativeMemory')
+      return inspection({
+        ...value,
+        kind: 'preset',
+        projects: value.projects.filter((n) => n.preset || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim())),
+        restorable: false,
+      });
+    if (options.intent === 'memory')
+      return inspection({
+        ...value,
+        kind: 'memory',
+        projects: value.projects.filter(
+          (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0,
+        ),
+        restorable: false,
+      });
+    if (options.intent === 'planning')
+      return inspection({
+        ...value,
+        kind: 'planning',
+        projects: value.projects.filter((n) => Boolean(n.planning || n.plan)),
+        restorable: false,
+      });
+    if (options.intent === 'chapters')
+      return inspection({
+        ...value,
+        kind: 'chapters',
+        projects: value.projects.filter((n) => Object.values(n.chapters).some((c) => !c.deleted)),
+        restorable: false,
+      });
+    return inspection(value);
   }
   private options(value: Recognized, input: ImportOptions): ImportOptions {
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('导入选项无效');
-    const presetImport = input.intent === 'preset';
-    const mode = input.mode ?? (presetImport ? 'copy' : value.restorable ? 'restore' : 'copy');
+    const intent = input.intent;
+    const presetImport = intent === 'preset';
+    const memoryDocImport = intent === 'creativeMemory';
+    const intentKind =
+      intent === 'preset' || intent === 'creativeMemory'
+        ? 'preset'
+        : intent === 'memory' || intent === 'planning' || intent === 'chapters'
+          ? intent
+          : null;
+    const mode = input.mode ?? (intentKind ? 'copy' : value.restorable ? 'restore' : 'copy');
     if (
       !['copy', 'restore'].includes(mode) ||
       (input.targetId !== undefined && input.targetId !== null && typeof input.targetId !== 'string') ||
@@ -83,13 +120,35 @@ export class TransferService {
       (input.presetPolicy !== undefined && !['append', 'replace'].includes(input.presetPolicy))
     )
       fail('导入方式或目标无效');
+    const defaultNovel =
+      intent === 'preset'
+        ? value.projects.find((n) => n.preset)
+        : intent === 'creativeMemory'
+          ? value.projects.find((n) => n.preset || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim()))
+          : intent === 'memory'
+            ? value.projects.find(
+                (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0,
+              )
+            : intent === 'planning'
+              ? value.projects.find((n) => Boolean(n.planning || n.plan))
+              : intent === 'chapters'
+                ? value.projects.find((n) => Object.values(n.chapters).some((c) => !c.deleted))
+                : value.projects[0];
     const selection = input.selection ?? {
-      kind: presetImport ? 'preset' : value.kind === 'workspace' && mode === 'copy' ? 'works' : value.kind,
-      novelId: (presetImport ? value.projects.find((n) => n.preset) : value.projects[0])?.id,
-      includeDependencies: !presetImport,
+      kind: intentKind ?? (value.kind === 'workspace' && mode === 'copy' ? 'works' : value.kind),
+      novelId: defaultNovel?.id,
+      includeDependencies: !(presetImport || memoryDocImport),
     };
     if (presetImport && (mode !== 'copy' || selection.kind !== 'preset' || !input.targetId))
       fail('从写作预设入口导入时，只能将预设保存到已有的目标作品。');
+    if (memoryDocImport && (mode !== 'copy' || selection.kind !== 'preset'))
+      fail('导入创作记忆时请选择可导入的创作记忆或写作预设内容。');
+    if (intent === 'memory' && (mode !== 'copy' || selection.kind !== 'memory'))
+      fail('从设定入口导入时，只能导入设定资料。');
+    if (intent === 'planning' && (mode !== 'copy' || selection.kind !== 'planning'))
+      fail('从规划入口导入时，只能导入规划画布。');
+    if (intent === 'chapters' && (mode !== 'copy' || selection.kind !== 'chapters'))
+      fail('按正文导入时，只能导入正文章节。');
     if (mode === 'restore' && !value.restorable) fail('这个文件是可复用内容，请选择添加到作品');
     if (mode === 'restore' && !['works', 'workspace'].includes(selection.kind))
       fail('恢复备份需要完整作品；局部内容请选择添加到作品');
@@ -103,7 +162,7 @@ export class TransferService {
       title: input.title?.trim(),
       selection: copy(selection),
       presetPolicy: input.presetPolicy || 'append',
-      ...(input.intent ? { intent: input.intent } : {}),
+      ...(intent ? { intent } : {}),
       ...(value.orderId ? { orderId: value.orderId } : {}),
     };
   }
@@ -144,16 +203,39 @@ export class TransferService {
         }
       }
     } else {
-      warnings.push('导入设定需要重新确认；写作预设整体停用，核对后再启用。');
-      if (slice.projects.some((n) => n.planning || n.plan))
-        warnings.push('规划会加入为独立画布，保留节点、连线、讨论框和便签。');
-      if (options.targetId && slice.projects.some((n) => n.preset) && state.novels[options.targetId].preset)
-        warnings.push(
-          options.presetPolicy === 'replace'
-            ? '当前预设将被替换，旧内容保留在导入前备份中。'
-            : '提示词将追加到当前预设末尾，保留原有条目和开关。',
-        );
-      if (!options.targetId) target += `：${options.title || slice.projects.map((n) => n.title).join('、')}`;
+      if (options.intent === 'creativeMemory') {
+        const existingMemory = options.targetId ? memoryText(state.novels[options.targetId]).trim() : '';
+        if (options.targetId) {
+          target += ' · 创作记忆';
+          warnings.push(
+            existingMemory
+              ? options.presetPolicy === 'replace'
+                ? '当前创作记忆将被替换，旧内容保留在导入前备份中。'
+                : '内容将追加到当前创作记忆末尾，保留原有条目。'
+              : '内容将写入目标作品的「创作记忆」，导入后立即在「记忆」页可见并生效。',
+          );
+        } else {
+          target = `新建作品（创作记忆）：${options.title || slice.projects.map((n) => n.title).join('、')}`;
+          warnings.push('将新建作品并写入「创作记忆」，导入后在「记忆」页立即可见并生效。');
+        }
+      } else {
+        warnings.push('导入设定需要重新确认；写作预设整体停用，核对后再启用。');
+        if (slice.projects.some((n) => n.planning || n.plan))
+          warnings.push('规划会加入为独立画布，保留节点、连线、讨论框和便签。');
+        if (options.targetId && slice.projects.some((n) => n.preset) && state.novels[options.targetId].preset)
+          warnings.push(
+            options.presetPolicy === 'replace'
+              ? '当前预设将被替换，旧内容保留在导入前备份中。'
+              : '提示词将追加到当前预设末尾，保留原有条目和开关。',
+          );
+        if (
+          options.targetId &&
+          options.selection!.kind === 'preset' &&
+          typeof state.novels[options.targetId]?.creativeMemory === 'string'
+        )
+          warnings.push('目标作品已启用「创作记忆」，导入到旧版预设不会注入 AI 会话；如需立即生效，请改选导入到「创作记忆」。');
+        if (!options.targetId) target += `：${options.title || slice.projects.map((n) => n.title).join('、')}`;
+      }
       try {
         if (options.targetId) {
           const candidate = copy(state.novels[options.targetId]);
@@ -208,7 +290,9 @@ export class TransferService {
                     content: b.content || b.summary,
                   }))
                 : options.selection!.kind === 'preset'
-                  ? n.preset?.blocks.map((b) => ({ title: b.name, content: b.content })) || []
+                  ? options.intent === 'creativeMemory'
+                    ? [{ title: n.preset?.name || n.title || '创作记忆', content: extractCreativeMemory(n) }].filter((s) => s.content)
+                    : n.preset?.blocks.map((b) => ({ title: b.name, content: b.content })) || []
                   : [],
         )
         .slice(0, 3)

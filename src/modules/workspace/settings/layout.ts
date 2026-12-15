@@ -1,11 +1,12 @@
 import type { Novel } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
+import {defaultHistoryPolicy, type HistoryPolicy} from '../cleanup/policy.ts';
 import { imageCardSize } from '../cards/image-types.ts';
 import { layoutSettings } from '../cards/layout.ts';
 import { cas, fail, get, own, text, touch } from '../operations/records.ts';
 import { appendMemoryVersion, ensureMemoryVersions, nodePosition } from './records.ts';
 
-function applyLayout(novel: Novel, args: Row, actor: Row) {
+function applyLayout(novel: Novel, args: Row, actor: Row, policy: HistoryPolicy) {
   const { positions } = args;
   const folders = args.folders ?? [];
   if (
@@ -39,7 +40,7 @@ function applyLayout(novel: Novel, args: Row, actor: Row) {
     ensureMemoryVersions(node, actor);
     node.position = position;
     touch(node);
-    appendMemoryVersion(node, actor, '调整设定位置');
+    appendMemoryVersion(node, actor, '调整设定位置', policy);
   }
   for (const { folder, position } of folderChanges) {
     folder.position = position;
@@ -51,8 +52,8 @@ function applyLayout(novel: Novel, args: Row, actor: Row) {
   );
 }
 
-export async function settingLayout(novel: Novel, action: string, args: Row, actor: Row) {
-  if (action === 'graph.layout') return applyLayout(novel, args, actor);
+export async function settingLayout(novel: Novel, action: string, args: Row, actor: Row, policy = defaultHistoryPolicy) {
+  if (action === 'graph.layout') return applyLayout(novel, args, actor, policy);
   if (action === 'graph.arrange') text(args.requestId, 'requestId');
 
   const nodes = Object.fromEntries(
@@ -85,5 +86,6 @@ export async function settingLayout(novel: Novel, action: string, args: Row, act
         })),
     },
     actor,
+    policy,
   );
 }

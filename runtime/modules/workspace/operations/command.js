@@ -6,6 +6,8 @@ function validateWorkspaceOperation(action, args, actor) {
   if (!args || typeof args !== "object" || Array.isArray(args)) fail("INVALID_INPUT", "\u53C2\u6570\u5FC5\u987B\u662F\u5BF9\u8C61");
   if (action === "chapter.replace" && actor.kind !== "human")
     fail("HUMAN_REQUIRED", "\u6279\u91CF\u66FF\u6362\u7531\u4F5C\u8005\u5728\u67E5\u627E\u9762\u677F\u786E\u8BA4");
+  if ((action.endsWith(".version.pin") || action === "historyPolicy.set" || action === "context.readTrace") && actor.kind !== "human")
+    fail("HUMAN_REQUIRED", "\u6B64\u64CD\u4F5C\u7531\u4F5C\u8005\u6267\u884C");
   if (action.startsWith("cleanup.") && actor.kind !== "human")
     fail("HUMAN_REQUIRED", "\u6C38\u4E45\u6E05\u7406\u7531\u4F5C\u8005\u5728\u9762\u677F\u786E\u8BA4");
   if (novelLifecycleActions.includes(action) && actor.kind !== "human")

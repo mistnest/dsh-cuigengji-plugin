@@ -42,7 +42,7 @@ export function selectProjects(source: Novel[], selection: Selection): Slice {
     for (const id of ids) {if (id !== null && board.pages[id].deleted) fail('所选规划页已删除'); pages.add(id);}
     for (const b of active(board.nodes)) if (pages.has(b.pageId ?? null)) beats.add(b.id);
     for (const d of active(board.decorations)) if (pages.has(d.pageId ?? null)) decorations.add(d.id);
-  } else if (!n.preset) fail('这部作品还没有写作预设');
+  } else if (!n.preset && !(typeof n.creativeMemory === 'string' && n.creativeMemory.trim())) fail('这部作品还没有创作记忆或写作预设');
   if (selection.kind === 'chapters' && !chapters.size || selection.kind === 'memory' && !nodes.size && !selection.pageIds?.length && !selection.groupIds?.length || selection.kind === 'planning' && !pages.size) fail('请至少选择一项内容');
   const initialChapters = new Set(chapters), initialNodes = new Set(nodes);
   if (selection.includeDependencies) {
@@ -131,7 +131,13 @@ export function selectProjects(source: Novel[], selection: Selection): Slice {
     }
     for(const group of Object.values(result.planning.groups))for(const ancestor of groupTrail(Object.values(board.groups),group.id))result.planning.groups[ancestor.id]=copy(ancestor);
   }
-  if (selection.kind === 'preset') result.preset = copy(n.preset!);
+  if (selection.kind === 'preset') {
+    if (n.preset) result.preset = copy(n.preset);
+    if (typeof n.creativeMemory === 'string') {
+      result.creativeMemory = n.creativeMemory;
+      result.creativeMemoryRevision = n.creativeMemoryRevision ?? 0;
+    }
+  }
   if(result.directoryOrder){
     result.directoryOrder=Object.fromEntries(Object.entries(result.directoryOrder).flatMap(([key,order])=>{
       if(key==='graph'||key.startsWith('graph:'))return [[key,order.filter(id=>own(result.nodes,id))]];

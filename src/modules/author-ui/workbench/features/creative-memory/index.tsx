@@ -1,9 +1,11 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {type BackProps} from '../../shared/management-page.tsx';
+import {Modal} from '../../shared/Modal.tsx';
 import {ResourceState, saveShortcut} from '../../shared/ui.tsx';
 import {extractMarkdownHeadings, MarkdownReading} from '../../shared/MarkdownReading.tsx';
 import {useResource} from '../../shared/useResource.ts';
 import type {FeatureServices} from '../../shared/workspace-state.ts';
+import type {Inspection, TransferFile} from '../../../../workspace/transfer/types.ts';
 import {presetMarkdown} from '../../../../workspace/presets/markdown.ts';
 import {downloadFile, readTransferFile} from '../transfer/file.ts';
 import {joinParts, relocateBlockSession, splitMemoryBlocks, type InlineEditSession} from './blocks.ts';
@@ -60,7 +62,7 @@ function AutosizeBlockEditor({
     onBlur={e => {
       if (e.relatedTarget instanceof Element) {
         if (e.currentTarget.closest('.cm-block-editing,.cm-full-editor')?.contains(e.relatedTarget)) return;
-        if (e.relatedTarget.closest('.cm-save-btn')) return;
+        if (e.relatedTarget.closest('.cm-save-btn,.cm-block-reading,.cm-block-edit-pill,.cm-append-card,.cm-add-btn,.cm-raw-btn,.cm-toc-panel,.cm-outline-nav')) return;
       }
       onCommit();
     }}
@@ -82,6 +84,13 @@ export function CreativeMemory(props: Props) {
 
 function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '返回设置', onLegacy}: Props & {initial:MemoryDocument;load:()=>Promise<MemoryDocument>}) {
   const [session, setSession] = useState<InlineEditSession | null>(null);
+  const [importChoice, setImportChoice] = useState<{
+    file: TransferFile;
+    books: {id: string; title: string}[];
+    orders: {id: string; name: string}[];
+    sourceNovelId: string;
+    orderId: string;
+  } | null>(null);
   const lastComposedRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -192,6 +201,24 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
     });
   };
 
+  const appendImportedText = (text: string) => {
+    if (!text.trim()) throw new Error('文件中没有可导入的文字或启用的条目');
+    setSession(null);
+    const baseText = draft.value.content.replace(/\s+$/, '');
+    draft.importDraft(baseText ? `${baseText}\n\n${text.trim()}` : text.trim());
+  };
+
+  const finalizePresetImport = async (input: TransferFile, options: {orderId?: string; sourceNovelId?: string} = {}) => {
+    const preview = await call('preset.preview', {
+      novelId,
+      input: input.text,
+      fileName: input.name,
+      ...(options.orderId ? {orderId: options.orderId} : {}),
+      ...(options.sourceNovelId ? {sourceNovelId: options.sourceNovelId} : {}),
+    });
+    appendImportedText(presetMarkdown(preview.blocks));
+  };
+
   const handleImport: React.ChangeEventHandler<HTMLInputElement> = e => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -199,13 +226,24 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
     if (!file) return;
     void run(async () => {
       const input = await readTransferFile(file);
-      const text = /\.json$/i.test(file.name)
-        ? presetMarkdown((await call('preset.preview', {novelId, input:input.text, fileName:file.name})).blocks)
-        : input.text;
-      if (!text?.trim()) throw new Error('文件中没有可导入的文字或启用的条目');
-      setSession(null);
-      const baseText = draft.value.content.replace(/\s+$/, '');
-      draft.importDraft(baseText ? `${baseText}\n\n${text.trim()}` : text.trim());
+      if (!/\.json$/i.test(file.name)) {
+        appendImportedText(input.text || '');
+        return;
+      }
+      const info = await call('transfer.inspect', {file: input, options: {intent: 'preset'}}).catch(() => null) as Inspection | null;
+      const books = (info?.catalog.books || []).filter((b) => b.preset).map((b) => ({id: b.id, title: b.title}));
+      const orders = info?.orders || [];
+      if (books.length > 1 || orders.length > 1) {
+        setImportChoice({
+          file: input,
+          books,
+          orders,
+          sourceNovelId: books[0]?.id || '',
+          orderId: info?.orderId || orders[0]?.id || '',
+        });
+        return;
+      }
+      await finalizePresetImport(input, {orderId: info?.orderId || orders[0]?.id, sourceNovelId: books[0]?.id});
     });
   };
 
@@ -223,7 +261,9 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
       : (draft.notice || '点击任意段落可直接修改'));
 
   const beforeBlocks = useMemo(() => session?.mode === 'block' && session.before ? splitMemoryBlocks(session.before) : [], [session?.mode, session?.before]);
-  const afterBlocks = useMemo(() => session?.mode === 'block' && session.after ? splitMemoryBlocks(session.after) : [], [session?.mode, session?.after]);
+  const editedBlocks = useMemo(() => session?.mode === 'block' ? splitMemoryBlocks(session.raw, beforeBlocks.filter(b => b.headingId).length) : [], [session?.mode, session?.raw, beforeBlocks]);
+  const afterHeadingOffset = beforeBlocks.filter(b => b.headingId).length + editedBlocks.filter(b => b.headingId).length;
+  const afterBlocks = useMemo(() => session?.mode === 'block' && session.after ? splitMemoryBlocks(session.after, afterHeadingOffset) : [], [session?.mode, session?.after, afterHeadingOffset]);
 
   return <section
     className="management-page creative-memory-page"
@@ -242,7 +282,7 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
             {headings.map(item => <button type="button" key={item.id} className={`outline-level-${item.level}`} title={item.title} onClick={e => jumpToHeading(item.id, e.currentTarget)}>{item.title}</button>)}
           </div>
         </details>}
-        <span role="status" className={`cm-status ${hasError ? 'error-text' : ''}`}>{statusText}</span>
+        <span role="status" className={`cm-status ${hasError ? 'error-text is-important' : draft.manualConfirm || draft.base.legacy ? 'is-important' : ''}`}>{statusText}</span>
       </div>
       <div className="cm-bar-actions">
         <button type="button" className="cm-add-btn" disabled={busy} onClick={appendSection}>＋ 新增条目</button>
@@ -266,6 +306,8 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
 
     <div className="management-scroll cm-scroll" ref={scrollRef}>
       <div className="management-document creative-memory-document">
+        {(draft.cacheError || draft.error) && <p className="notice error" role="alert">{draft.cacheError || draft.error}</p>}
+        {draft.dirty && draft.manualConfirm && !draft.base.legacy && <div className="cm-legacy-banner" role="status">已导入草稿，确认内容无误后点右上角「保存记忆」即可生效。</div>}
         {draft.base.legacy && <div className="cm-legacy-banner" role="note">已带入旧版预设中启用的条目；点击段落可直接修改，确认后点右上角「保存为创作记忆」即可转为本书记忆。</div>}
         {draft.phase === 'conflict' && draft.remote && <div className="cm-legacy-banner" role="alert">
           <span>你与 AI 或其他窗口同时修改了同一处记忆，本地草稿已保留。</span>
@@ -295,17 +337,17 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
                   onComposition={draft.composition}
                   onAbortComposition={draft.abortComposition}
                 />
-                <div className="cm-editor-foot"><span>支持 Markdown 二三级标题（##）自动生成目录 · 按 Esc 完成</span><button type="button" onClick={commitSession}>完成</button></div>
+                <div className="cm-editor-foot"><span>支持 Markdown 标题（# / ## / ###）自动生成目录 · 按 Esc 完成</span><button type="button" onClick={commitSession}>完成</button></div>
               </div>
             ) : session?.mode === 'block' ? (
               <article className="cm-surface" aria-label="创作记忆预览">
                 {beforeBlocks.map((block, idx) => (
-                  <div key={`b-${idx}`} id={block.headingId || undefined} data-heading-id={block.headingId || undefined} className="cm-block cm-block-reading" onClick={e => openBlock(idx, e)} title="点击直接修改这一节">
+                  <div key={`b-${idx}`} tabIndex={-1} data-heading-id={block.headingId || undefined} className="cm-block cm-block-reading" onClick={e => openBlock(idx, e)} title="点击直接修改这一节">
                     <button type="button" className="cm-block-edit-pill" aria-label={`编辑 ${block.title}`} onClick={e => { e.stopPropagation(); openBlock(idx); }}>编辑</button>
                     <MarkdownReading className="cm-block-markdown" text={block.raw}/>
                   </div>
                 ))}
-                <div className="cm-block cm-block-editing" id={session.headingId || undefined} data-heading-id={session.headingId || undefined}>
+                <div className="cm-block cm-block-editing" data-heading-id={editedBlocks[0]?.headingId || session.headingId || undefined}>
                   <AutosizeBlockEditor
                     value={session.raw}
                     disabled={busy}
@@ -332,9 +374,9 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
                   </div>
                 </div>
                 {afterBlocks.map((block, idx) => {
-                  const realIndex = beforeBlocks.length + 1 + idx;
+                  const realIndex = beforeBlocks.length + editedBlocks.length + idx;
                   return (
-                    <div key={`a-${idx}`} id={block.headingId || undefined} data-heading-id={block.headingId || undefined} className="cm-block cm-block-reading" onClick={e => openBlock(realIndex, e)} title="点击直接修改这一节">
+                    <div key={`a-${idx}`} tabIndex={-1} data-heading-id={block.headingId || undefined} className="cm-block cm-block-reading" onClick={e => openBlock(realIndex, e)} title="点击直接修改这一节">
                       <button type="button" className="cm-block-edit-pill" aria-label={`编辑 ${block.title}`} onClick={e => { e.stopPropagation(); openBlock(realIndex); }}>编辑</button>
                       <MarkdownReading className="cm-block-markdown" text={block.raw}/>
                     </div>
@@ -347,7 +389,7 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
                 {blocks.map(block => (
                   <div
                     key={block.index}
-                    id={block.headingId || undefined}
+                    tabIndex={-1}
                     data-heading-id={block.headingId || undefined}
                     className="cm-block cm-block-reading"
                     onClick={e => openBlock(block.index, e)}
@@ -373,5 +415,23 @@ function Editor({call, novelId, run, busy, initial, load, onBack, backLabel = '�
         </div>
       </div>
     </div>
+    {importChoice && <Modal title="选择要导入的预设" close={() => setImportChoice(null)}>
+      <div className="management-section">
+        <p className="management-hint">文件「{importChoice.file.name}」包含多份预设配置，请选择要带入创作记忆草稿的一份。</p>
+        {importChoice.books.length > 1 && <label className="management-field">来源作品<select aria-label="来源作品" value={importChoice.sourceNovelId} onChange={e => setImportChoice(cur => cur ? {...cur, sourceNovelId: e.target.value} : null)}>{importChoice.books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}</select></label>}
+        {importChoice.orders.length > 1 && <label className="management-field">提示词排列<select aria-label="提示词排列" value={importChoice.orderId} onChange={e => setImportChoice(cur => cur ? {...cur, orderId: e.target.value} : null)}>{importChoice.orders.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
+        <div className="management-actions">
+          <button type="button" disabled={busy} onClick={() => setImportChoice(null)}>取消</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => {
+            const choice = importChoice;
+            setImportChoice(null);
+            void run(() => finalizePresetImport(choice.file, {
+              orderId: choice.orders.length > 1 ? choice.orderId : undefined,
+              sourceNovelId: choice.books.length > 1 ? choice.sourceNovelId : undefined,
+            }));
+          }}>导入到草稿</button>
+        </div>
+      </div>
+    </Modal>}
   </section>;
 }

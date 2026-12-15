@@ -75,9 +75,9 @@ try{
   // Delay readback and a later refresh independently, as on a slow desktop connection.
   let pauseNextMove=true,holdReads=false;const heldReads=[];
   await page.route('**/dispatch',async route=>{
-    const {action}=route.request().postDataJSON();
+    const {action,args}=route.request().postDataJSON();
     if(pauseNextMove&&action==='planning.directory.move'){pauseNextMove=false;const response=await route.fetch();holdReads=true;await route.fulfill({response});}
-    else if(holdReads&&action==='planning.list'){const response=await route.fetch(),received=page.waitForResponse(response=>response.request()===route.request()).then(response=>response.finished());await new Promise(release=>heldReads.push({release,received}));await route.fulfill({response});}
+    else if(holdReads&&(action==='planning.list'||(action==='workbench.view'&&args?.view==='planning'))){const response=await route.fetch(),received=page.waitForResponse(response=>response.request()===route.request()).then(response=>response.finished()).catch(()=>{});await new Promise(release=>heldReads.push({release,received}));await route.fulfill({response}).catch(()=>{});}
     else if(holdReads&&action==='planning.layout.get'){const response=await route.fetch();holdReads=false;await route.fulfill({response});}
     else await route.continue();
   });
@@ -86,13 +86,16 @@ try{
   await drag(page.locator(`[data-entry-id="${ids.b}"] .directory-grip`),row(ids.root).locator('.tree-folder-name'));
   await expect.poll(async()=>(await run('planning.get',{nodeId:ids.b})).node.groupId).toBe(ids.root);
   await expect.poll(()=>heldReads.length).toBeGreaterThan(0);await expect(button('自动排布')).toBeDisabled();await expect(button('多选')).toBeDisabled();
-  await button('刷新当前页面').click();await expect.poll(()=>heldReads.length).toBeGreaterThan(1);
-  heldReads[0].release();await expect(page.locator('.directory-order-status')).toHaveCount(0);
+  await button('刷新当前页面').click();heldReads[0].release();await expect.poll(()=>heldReads.length).toBeGreaterThan(1);
+  await expect(page.locator('.directory-order-status')).toHaveCount(0);
   // Arrangement is scoped to selected cards; unrelated cards stay fixed, and undo restores both coordinates.
   await button('多选').click();await page.getByRole('checkbox',{name:'选择 卷目标',exact:true}).check();await page.getByRole('checkbox',{name:'选择 深层行动',exact:true}).check();
-  const before=(await run('planning.list')).items;await button('自动排布').click();await expect(button('自动排布')).toBeEnabled();
+  const before=(await run('planning.list')).items;await button('自动排布').click();
+  await expect.poll(async()=>!(await run('planning.list')).items.find(n=>n.id===ids.a).position || (await run('planning.list')).items.find(n=>n.id===ids.a).position.x!==before.find(n=>n.id===ids.a).position.x || (await run('planning.list')).items.find(n=>n.id===ids.b).position.x!==before.find(n=>n.id===ids.b).position.x).toBe(true);
+  for(const held of heldReads)held.release();await Promise.all(heldReads.map(held=>held.received));
+  await expect(button('自动排布')).toBeEnabled();
   const arranged=(await run('planning.list')).items;
-  for(const held of heldReads)held.release();await Promise.all(heldReads.map(held=>held.received));await page.evaluate(()=>new Promise(requestAnimationFrame));
+  await page.evaluate(()=>new Promise(requestAnimationFrame));
   await expect(page.locator('.graph-status [role=alert]')).toHaveCount(0);
   for(const id of [ids.a,ids.b])await expect(page.locator(`.planning-card[data-node-id="${id}"]`)).toHaveCSS('left',`${arranged.find(n=>n.id===id).position.x}px`);
   expect(arranged.find(n=>n.id===ids.a).position).not.toEqual(arranged.find(n=>n.id===ids.b).position);

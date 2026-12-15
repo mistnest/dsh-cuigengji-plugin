@@ -24,8 +24,8 @@ export function apply(ctx:any) {
 export function applyWithRPC(ctx:any, rpc:WorkbenchRPC) {
   const recordsNavigation = createRecordsNavigation();
   const transport = rpc;
-  rpc = async (action, args, sessionId) => {
-    const value = await transport(action, args, sessionId);
+  rpc = async (action, args, sessionId, signal) => {
+    const value = await transport(action, args, sessionId, signal);
     if (/^(chapter\.(create|update|replace|delete|restore)|volume\.delete|graph\.(create|update|continue)|planning\.(apply|continue|page\.|group\.)|novel\.(create|import|archive|restore|purge)|binding\.set)/.test(action)) {
       invalidatePetActivity(rpc, action === 'binding.set' || action.startsWith('novel.'));
     }

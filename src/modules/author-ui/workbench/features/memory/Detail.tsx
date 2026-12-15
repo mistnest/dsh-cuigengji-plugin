@@ -18,6 +18,7 @@ type NodeProps = EditorServices & {
   saved: (value: SettingDocument | null) => void;
   groups: GroupItem[];
   onTransfer: (value: TransferShortcut) => void;
+  onChapter?: (id: string) => void;
   children?: React.ReactNode;
   referenceName: (id: string) => string;
 };
@@ -76,6 +77,7 @@ export function NodeEditor({
   saved,
   groups,
   onTransfer,
+  onChapter,
   children,
   referenceName,
 }: NodeProps) {
@@ -91,6 +93,7 @@ export function NodeEditor({
       busy,
       run,
       fields: nodeFields,
+      labels: { status: '核对状态' },
       load: () => call('graph.get', { novelId, nodeId: initial.id }),
       persist: (patch, remote) =>
         call('graph.update', { novelId, nodeId: initial.id, expectedRevision: remote.revision, ...patch }),
@@ -100,7 +103,7 @@ export function NodeEditor({
       },
     });
   const hasSources = Boolean(value.sources?.length);
-  const chaptersResource = useResource<{ id: string; title: string }[]>(
+  const chaptersResource = useResource<{ id: string; title: string; revision?: number; deleted?: boolean }[]>(
     () => (hasSources ? call('chapter.list', { novelId }) : Promise.resolve([])),
     [call, novelId, hasSources],
   );
@@ -212,6 +215,16 @@ export function NodeEditor({
               >
                 导出这条设定
               </button>
+              <button type="button" disabled={busy || dirty || value.deleted} onClick={event => {
+                const menu = event.currentTarget.closest('details');
+                if (menu) menu.open = false;
+                void run(async () => {
+                  const next = await call('graph.update', {novelId, nodeId:value.id, expectedRevision:base.revision,
+                    requestId:crypto.randomUUID(), milestone:true, reason:'留存里程碑'});
+                  accept(next);
+                  saved(next);
+                });
+              }}>留存当前为里程碑</button>
               <button
                 type="button"
                 disabled={busy}
@@ -257,6 +270,40 @@ export function NodeEditor({
         </p>
       )}
       {remoteChanged && <p className="notice">作品有新修改，输入已保留。保存时会合并互不影响的内容。</p>}
+      {value.status === 'stale' && !value.deleted && value.id && (
+        <div className="notice" role="status" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <span>引用的正文或依赖设定已有更新，请核对后恢复有效状态。</span>
+          <button
+            type="button"
+            disabled={busy || dirty}
+            title={dirty ? '请先保存当前修改' : undefined}
+            onClick={() =>
+              void run(async () => {
+                const liveChapters: { id: string; revision: number; deleted?: boolean }[] = await call('chapter.list', {
+                  novelId,
+                });
+                const byId = new Map(liveChapters.filter((c) => !c.deleted).map((c) => [c.id, c.revision]));
+                const refreshedSources = (value.sources || [])
+                  .filter((src) => byId.has(src.chapterId))
+                  .map((src) => ({ chapterId: src.chapterId, revision: byId.get(src.chapterId)! }));
+                const next = await call('graph.update', {
+                  novelId,
+                  nodeId: value.id,
+                  expectedRevision: base.revision,
+                  status: 'active',
+                  sources: refreshedSources,
+                  requestId: crypto.randomUUID(),
+                  reason: '核对来源正文并恢复有效',
+                });
+                accept(next);
+                saved(next);
+              })
+            }
+          >
+            已核对，更新依据并恢复有效
+          </button>
+        </div>
+      )}
       {cacheError && (
         <p className="notice error" role="alert">
           {cacheError}
@@ -302,17 +349,37 @@ export function NodeEditor({
               <label>
                 设定性质
                 <select
+                  aria-label="设定性质"
                   value={value.factType || 'fact'}
                   onChange={(e) => {
                     const next = e.target.value as SettingFactType;
                     change((old) => ({
                       ...old,
                       factType: next,
-                      status: next === 'unconfirmed' ? 'unconfirmed' : ('active' as SettingStatus),
+                      status:
+                        next === 'unconfirmed'
+                          ? 'unconfirmed'
+                          : old.status === 'unconfirmed'
+                            ? ('active' as SettingStatus)
+                            : old.status,
                     }));
                   }}
                 >
                   {Object.entries(settingFactNames).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                核对状态
+                <select
+                  aria-label="核对状态"
+                  value={value.status || 'active'}
+                  onChange={(e) => set('status', e.target.value as SettingStatus)}
+                >
+                  {Object.entries(settingStatusNames).map(([k, label]) => (
                     <option key={k} value={k}>
                       {label}
                     </option>
@@ -398,6 +465,7 @@ export function NodeEditor({
               key={`${src.chapterId}:${src.revision}:${idx}`}
               call={call}
               novelId={novelId}
+              onChapter={onChapter}
               source={src}
               title={chapters.find((c) => c.id === src.chapterId)?.title}
             />

@@ -11,6 +11,7 @@ import { registerSkills } from './modules/access/guidance/skills.ts';
 import { registerTools } from './modules/access/dsh/tools.ts';
 import { registerPrompt } from './modules/access/guidance/prompt.ts';
 import { readGuidance } from './modules/access/guidance/read.ts';
+import {readTraces} from './modules/library/records/read-traces.ts';
 import { createSessionPolicy } from './modules/access/dsh/session-policy.ts';
 import { registerRpcRoute } from './modules/access/rpc/route.ts';
 import {LibraryService} from './composition/library-runtime.ts';
@@ -73,9 +74,12 @@ export async function apply(ctx: Context, config: RuntimeConfig = {}) {
     return sessionPolicy.dispatch(action,args,actor);
   });
   const guidanceDispatch = (action: string, args: Row, actor: Row) => libraries.use(async()=>{
-    return action === 'guidance.read'
-      ? readGuidance({ store:{dispatch:sessionPolicy.dispatch} as typeof store, actor, resolveBinding: sessionPolicy.resolveBinding, section: args?.section, novelId: args?.novelId })
-      : sessionPolicy.dispatch(action, args, actor);
+    if (action !== 'guidance.read') return sessionPolicy.dispatch(action, args, actor);
+    const roundKey = sessionPolicy.readRoundKey(actor.sessionId);
+    const result = await readGuidance({store:{dispatch:sessionPolicy.dispatch} as typeof store, actor,
+      resolveBinding:sessionPolicy.resolveBinding, section:args?.section, novelId:args?.novelId});
+    if (actor.kind === 'agent') readTraces(store.root).record(action, result.novelId ?? undefined, 'DSH 对话', actor.sessionId, result, undefined, roundKey);
+    return result;
   });
   const memory = new MemoryBridge(store,{dispatch: guidanceDispatch,resolveNovel:(...args: Parameters<typeof sessionPolicy.resolveNovel>)=>libraries.use(()=>sessionPolicy.resolveNovel(...args)),resolveBinding:(...args: Parameters<typeof sessionPolicy.resolveBinding>)=>libraries.use(()=>sessionPolicy.resolveBinding(...args))});
   // The client bundle can mount during native installation, while backup and

@@ -1,3 +1,4 @@
+import { defaultHistoryPolicy, saveVersion } from "../cleanup/policy.js";
 import { memoryVersionFields } from "./rules/history.js";
 import { staleMemoryEntities } from "./rules/invalidation.js";
 import { clone, fail, get, hash, now, own, source, text, touch } from "../operations/records.js";
@@ -19,22 +20,22 @@ function ensureMemoryVersions(node, actor, reason = "\u542F\u7528\u8BBE\u5B9A\u5
   if (!Array.isArray(node.versions) || !node.versions.length || typeof node.versions.at(-1)?.content !== "string")
     node.versions = [memoryVersion(node, actor, reason)];
 }
-function appendMemoryVersion(node, actor, reason) {
+function appendMemoryVersion(node, actor, reason, policy = defaultHistoryPolicy) {
   ensureMemoryVersions(node, actor, reason);
   if (node.versions.at(-1)?.revision !== node.revision)
-    node.versions.push(memoryVersion(node, actor, reason));
+    node.versions = saveVersion(node.versions, memoryVersion(node, actor, reason), policy);
 }
 function memoryResult(node) {
   const { versions, ...result } = node;
   return result;
 }
-function markSettingsStale(novel, chapterId, actor) {
+function markSettingsStale(novel, chapterId, actor, policy = defaultHistoryPolicy) {
   for (const entity of staleMemoryEntities(novel, chapterId)) {
     const setting = own(novel.nodes, entity.id);
     if (setting) ensureMemoryVersions(entity, actor);
     entity.status = "stale";
     touch(entity);
-    if (setting) appendMemoryVersion(entity, actor, "\u6765\u6E90\u6B63\u6587\u6216\u4F9D\u8D56\u5DF2\u53D8\u5316\uFF0C\u8BBE\u5B9A\u5F85\u6838\u5BF9");
+    if (setting) appendMemoryVersion(entity, actor, "\u6765\u6E90\u6B63\u6587\u6216\u4F9D\u8D56\u5DF2\u53D8\u5316\uFF0C\u8BBE\u5B9A\u5F85\u6838\u5BF9", policy);
   }
 }
 function sources(novel, values = []) {

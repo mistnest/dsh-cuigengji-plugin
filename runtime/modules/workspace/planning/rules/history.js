@@ -16,7 +16,7 @@ function planningNodeVersions(board, current) {
     const previous = ordered[index - 1]?.node;
     const changedFields = previous ? tracked.filter((key) => !same(node[key], previous[key])) : [];
     const kind = !previous ? "baseline" : changedFields.some((key) => [...planningContentFields, "deleted"].includes(key)) ? "content" : changedFields.some((key) => key !== "position") ? "organization" : "layout";
-    return { ...node, reason, transactionId: transaction?.id ?? null, previousRevision: previous?.revision ?? null, changedFields, kind };
+    return { ...node, actor: transaction?.actor ?? node.actor, reason, transactionId: transaction?.id ?? null, previousRevision: previous?.revision ?? null, changedFields, kind };
   });
 }
 export {

@@ -6,12 +6,13 @@ interface Props {
   home: boolean; novelId?: string; novelTitle?: string; tab: string; busy: boolean; refreshing: boolean; showTabs?: boolean;
   books?: BookOption[]; boundNovelId?: string; guidanceEnabled?: boolean;
   onHome: () => void; onTab: (tab: string) => void; onRefresh: () => void; onSettings: () => void; onAbout: () => void;
+  onReferences?: () => void;
   onSelectBook?: (id: string) => void; onBindCurrent?: () => void;
 }
 
 export function WorkbenchHeader({
   home, novelId, novelTitle, tab, busy, refreshing, onHome, onTab, onRefresh, onSettings, onAbout,
-  showTabs=true, books, boundNovelId, guidanceEnabled, onSelectBook, onBindCurrent,
+  showTabs=true, books, boundNovelId, guidanceEnabled, onSelectBook, onBindCurrent, onReferences,
 }: Props) {
   const isBound = Boolean(novelId && boundNovelId === novelId);
   const dotState = guidanceEnabled === false ? 'is-muted' : isBound ? 'is-bound' : boundNovelId ? 'is-other' : 'is-muted';
@@ -44,8 +45,13 @@ export function WorkbenchHeader({
           </details>
         : <span className="navigation-book" title={novelTitle}>{novelTitle}</span>)}
     </div>
-    {novelTitle && !home && showTabs && <nav className="navigation-tabs" aria-label="小说功能">{[['chapters', '正文'], ['plan', '规划'], ['memory', '设定'], ['creativeMemory', '记忆']].map(([id, name]) => <button key={id} disabled={busy} className={tab === id ? 'selected' : ''} aria-pressed={tab === id} onClick={() => onTab(id)}>{name}</button>)}</nav>}
-    <div className="navigation-actions"><button className={`navigation-action ${refreshing ? 'is-refreshing' : ''}`} aria-label="刷新当前页面" aria-busy={refreshing} title="刷新数据，保留草稿与当前视野" disabled={busy || refreshing} onClick={onRefresh}><Icon name="refresh"/><span>刷新</span></button>
+    {novelTitle && !home && showTabs && <nav className="navigation-tabs" aria-label="小说功能">{([
+      ['chapters', '正文', 'book', '正文目录与章节写作（作者与 AI 共创）'],
+      ['plan', '规划', 'plan', '剧情规划与节点推演（作者与 AI 共创）'],
+      ['memory', '设定', 'world', '人物卡与世界观设定（作者与 AI 共创）'],
+      ['creativeMemory', '记忆', 'pen', '文风、视角与跨章约定（作者与 AI 共创）'],
+    ] as const).map(([id, name, icon, hint]) => <button key={id} disabled={busy} className={tab === id ? 'selected' : ''} aria-pressed={tab === id} title={hint} onClick={() => onTab(id)}><Icon name={icon}/><span>{name}</span></button>)}</nav>}
+    <div className="navigation-actions">{!home&&novelId&&onReferences&&<button className="navigation-action" aria-label="参考" title="查看 AI 最近读取了哪些资料" onClick={onReferences}><Icon name="note"/><span>参考</span></button>}<button className={`navigation-action ${refreshing ? 'is-refreshing' : ''}`} aria-label="刷新当前页面" aria-busy={refreshing} title="刷新数据，保留草稿与当前视野" disabled={busy || refreshing} onClick={onRefresh}><Icon name="refresh"/><span>刷新</span></button>
       <button className="navigation-action" aria-label="设置" title="设置" onClick={onSettings}><Icon name="settings"/><span>设置</span></button>
       <button className="navigation-action navigation-about" aria-label="关于催更姬" title="关于催更姬 · 交流与支持" onClick={onAbout}><Icon name="about"/><span>关于</span></button>
     </div>

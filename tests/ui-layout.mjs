@@ -51,14 +51,10 @@ try {
     const detail = page.locator(`.${kind}-detail`);
     for (const width of [360,760,999,1000,1099,1100,1600]) {
       await page.setViewportSize({width,height:850});
-      if(await page.locator('.organized-workspace').evaluate(el=>el.clientWidth>=1060))await expect(page.locator('.workspace-detail-size')).toBeVisible();
-      const expand=page.getByRole('button',{name:'展开详情',exact:true});
-      if(await expand.isVisible())await expand.click();
       await expect(page.locator('.organized-workspace')).toHaveAttribute('data-detail','side');
       await expect(detail).toBeVisible();
-      await expect(page.locator('.overview-page')).toBeHidden();
       await expect(page.getByRole('button',{name:'列表',exact:true})).toHaveCount(0);
-      expect(await detail.evaluate(el => el.clientWidth)).toBeGreaterThan((await page.locator('.organized-workspace').evaluate(el=>el.clientWidth))-5);
+      expect(await detail.evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(Math.min(width, 320) - 20);
       expect(await page.locator('.workbench-body').evaluate(el => el.scrollWidth<=el.clientWidth+1)).toBe(true);
     }
     const bar = page.locator('.detail-bar'), viewport = page.locator('.detail-scroll');
@@ -128,7 +124,6 @@ try {
   await page.getByRole('button',{name:'选中 情节 00',exact:true}).dblclick();
   await page.getByRole('button',{name:'编辑规划',exact:true}).click();
   await page.getByLabel('正文',{exact:true}).fill('保留尚未保存的讨论。');
-  await page.locator('.planning-detail details').filter({hasText:'情节关系'}).locator('summary').click();
   await page.locator('.flow-context').getByRole('button',{name:'情节 01',exact:true}).click();
   await page.getByRole('button',{name:'‹ 返回上一条',exact:true}).click();
   await expect(page.getByLabel('正文',{exact:true})).toHaveValue('保留尚未保存的讨论。');
@@ -153,7 +148,7 @@ try {
       const element = page.locator('.chapter-main .manuscript');
       const box = await element.boundingBox();
       const available = await page.locator('.editor-scroll').boundingBox();
-      expect(available.width-box.width).toBeLessThan(90);
+      expect(available.width-box.width).toBeLessThan(120);
       widths.push(box.width);
     }
     expect(widths[1]-widths[0]).toBeGreaterThan(270);

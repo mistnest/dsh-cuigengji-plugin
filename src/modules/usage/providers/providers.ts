@@ -12,7 +12,9 @@ export function field(data:any,path:unknown):any{
 }
 const finite=(value:any):number|undefined=>value!==null&&value!==''&&Number.isFinite(Number(value))?Number(value):undefined;
 function endpoint(value:string,base:string,key:string){
-  const url=new URL(value.replaceAll('{base}',base.replace(/\/$/,'')).replaceAll('{key}',encodeURIComponent(key)));
+  let normalizedBase=base.replace(/\/+$/,'');
+  if(value.includes('{base}/v1/')&&/\/v1$/i.test(normalizedBase))normalizedBase=normalizedBase.slice(0,-3);
+  const url=new URL(value.replaceAll('{base}',normalizedBase).replaceAll('{key}',encodeURIComponent(key)));
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password)usageError('接口必须是 HTTP(S) 地址，不能带账号密码');
   return url;
 }
@@ -58,7 +60,14 @@ export class ProviderReader {
       }
     }
     if(source.keyRef&&!key)usageError('未配置凭据，请在 DSH 凭据管理中设置 '+source.keyRef,'CREDENTIAL_REQUIRED');
-    if(probe){const url=tpl.probeUrl||source.quota?.url||tpl.quota?.url||source.balance?.url||tpl.balance?.url;if(!url)usageError('此来源没有连通性接口');await this.request({url,auth:source.balance?.auth??tpl.balance?.auth??'Bearer {key}'},source,key||'');return {ok:true,at:Date.now()};}
+    if(probe){
+      const url=tpl.probeUrl||source.quota?.url||tpl.quota?.url||source.balance?.url||tpl.balance?.url;
+      if(!url)usageError('此来源没有连通性接口');
+      const usesQuota=Boolean((source.quota?.url||tpl.quota?.url)&&(!tpl.probeUrl||tpl.probeUrl===tpl.quota?.url||tpl.probeUrl===source.quota?.url));
+      const auth=usesQuota?(source.quota?.auth??tpl.quota?.auth??source.balance?.auth??tpl.balance?.auth??'Bearer {key}'):(source.balance?.auth??tpl.balance?.auth??source.quota?.auth??tpl.quota?.auth??'Bearer {key}');
+      await this.request({url,auth},source,key||'');
+      return {ok:true,at:Date.now()};
+    }
     const scope=createHash('sha256').update(source.id+':'+String(key||'local')).digest('hex');
     const quota=source.quota||tpl.quota;
     if(quota?.url){const data=await this.request(quota,source,key||'');return {kind:'quota',windows:parseQuota(data,quota.json||{}),currency:source.currency,scope,at:Date.now()};}

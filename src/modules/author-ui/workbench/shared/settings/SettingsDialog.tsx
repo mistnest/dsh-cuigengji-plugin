@@ -7,6 +7,7 @@ import {PetSettings} from '../../features/pet/Settings.tsx';
 import {UsageSettings} from '../../features/pet/UsageSettings.tsx';
 import {SettingsAction,SettingsGroup,SettingsRow} from './SettingsRow.tsx';
 import {EditorSettings} from './EditorSettings.tsx';
+import {HistoryPolicySettings} from './HistoryPolicySettings.tsx';
 import {LibraryDirectory} from './LibraryDirectory.tsx';
 import {ExternalAccessSettings} from './ExternalAccess.tsx';
 import {defaults,useWorkbenchPreferences} from './preferences-state.tsx';
@@ -15,16 +16,17 @@ import {categories,settingsItems,matchesSetting,type SettingId,type SettingsCate
 interface Props {
   close:()=>void;novelTitle?:string;onPreset?:()=>void;guidance?:GuidanceProps;
   onData?:()=>void;onRecords:()=>void;call?:FeatureCall;onVariables?:()=>void;
+  hostError?:string;onClearHostError?:()=>void;
 }
 
-export function SettingsDialog({close,novelTitle,onPreset,guidance,onData,onRecords,call,onVariables}:Props) {
+export function SettingsDialog({close,novelTitle,onPreset,guidance,onData,onRecords,call,onVariables,hostError,onClearHostError}:Props) {
   const [usageOpen,setUsageOpen]=useState(false);
   const [savedCategory,setCategory]=useWorkspacePreference<SettingsCategory>('settings-category','editor');
   const category=categories.some(item=>item.id===savedCategory)?savedCategory:'editor';
   const [query,setQuery]=useWorkspacePreference('settings-search','');
   const {update,error}=useWorkbenchPreferences();
   const searching=Boolean(query.trim());
-  const available=(id:SettingId)=>id==='guidance'?Boolean(guidance):id==='preset'?Boolean(onPreset):id==='variables'?Boolean(onVariables):id==='transfer'?Boolean(onData):id==='directoryPath'||id==='external-access'?Boolean(call):true;
+  const available=(id:SettingId)=>id==='guidance'?Boolean(guidance):id==='preset'?Boolean(onPreset):id==='variables'?Boolean(onVariables):id==='transfer'?Boolean(onData):id==='historyPolicy'||id==='directoryPath'||id==='external-access'||id==='pet-usage'?Boolean(call):true;
   const matched=(id:SettingId)=>available(id)&&matchesSetting(id,query);
   const ids=Object.keys(settingsItems) as SettingId[];
   const visibleCategories=categories.filter(item=>ids.some(id=>settingsItems[id].category===item.id&&matched(id))&&(searching||item.id===category));
@@ -42,6 +44,7 @@ export function SettingsDialog({close,novelTitle,onPreset,guidance,onData,onReco
       </aside>
       <div className="settings-sections" key={searching?'search':category}>
         {error&&<p className="notice error settings-error-banner" role="alert">{error}</p>}
+        {hostError&&<p className="notice error settings-error-banner" role="alert">{hostError}{onClearHostError&&<button type="button" onClick={onClearHostError}>关闭提示</button>}</p>}
         {!visibleCategories.length&&<div className="settings-empty"><Icon name="search"/><p>没有找到相关设置</p><button type="button" onClick={()=>setQuery('')}>清除搜索</button></div>}
         {visibleCategories.map(item=><section className="settings-category" key={item.id} aria-label={item.title}>
           <header><h3>{item.title}</h3><p>{item.description}</p></header>
@@ -70,6 +73,7 @@ export function SettingsDialog({close,novelTitle,onPreset,guidance,onData,onReco
             <SettingsGroup title="导入导出与备份">
               {show('transfer')&&onData&&<SettingsAction icon="download" title="数据管理" description="导入导出单本作品、世界书或角色卡，备份或恢复整个作品库。" onClick={onData}/>}
             </SettingsGroup>
+            {show('historyPolicy')&&call&&<HistoryPolicySettings call={call}/>}
             {show('directoryPath')&&call&&<LibraryDirectory call={call}/>}
           </>}
         </section>)}

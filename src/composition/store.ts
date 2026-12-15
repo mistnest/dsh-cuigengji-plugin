@@ -1,3 +1,7 @@
+import {publish} from '../platform/files/storage-head.ts';
+import {readTraces} from '../modules/library/records/read-traces.ts';
+import {historyPolicyPath, readHistoryPolicy} from '../modules/library/records/history-policy.ts';
+import {historyPolicy} from '../modules/workspace/cleanup/policy.ts';
 import {exists} from '../modules/library/upgrade/backup.ts';
 import {readPlanningSnapshot,readDecorations} from '../modules/workspace/planning/overview.ts';
 import {checkOccupancy,stageRun,retireRun,type RunIntent} from '../modules/library/transactions/run-occupancy.ts';
@@ -121,16 +125,35 @@ export class Store extends ProjectStore {
   }
 
   async dispatch(action:string,args:Row={},actor:Row={},beforeExecute?:(state:Workspace)=>void) {
+    if(action==='settings.get')return readHistoryPolicy(this.root);
     if(action==='workbench.view' && actor.kind==='human')return this.workbenchView(args,actor);
     return isReadAction(action)
       ? this.dispatchQuery(action,args,actor,beforeExecute)
       : this.dispatchCommand(action,args,actor,beforeExecute);
   }
 
-  async dispatchQuery(action:string,args:Row={},actor:Row={},guard?:(state:Workspace)=>void) {
+  async dispatchQuery(action:string,args:Row={},actor:Row={},guard?:(state:Workspace)=>void): Promise<any> {
     if(!isReadAction(action))fail('INVALID_INPUT','查询只接受读取操作');
     // Validate the common actor and argument contract before opening records.
     validateWorkspaceOperation(action,args,actor);
+    if (action === 'context.readTrace') {
+      const limit = args.limit ?? 20;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) fail('INVALID_INPUT', '轮次数量必须在 1 到 20 之间');
+      const binding = args.novelId ? null : await this.readSessionBinding(actor.sessionId);
+      const novelId = args.novelId || binding?.novelId;
+      if (!novelId) return {rounds: [], activeSettings: 0};
+      const [rounds, settings] = await Promise.all([
+        readTraces(this.root).read(novelId, limit),
+        this.dispatchQuery('graph.list', {novelId}, actor) as Promise<Row[]>,
+      ]);
+      const active = settings.filter(node => node.status === 'active' && !node.deleted)
+        .map(({id, name}) => ({id, name}));
+      return {activeSettings: active.length, rounds: rounds.map(round => {
+        const read = new Set(round.items.filter(item => item.kind === 'setting').map(item => item.entityId));
+        const unreadSettings = active.filter(node => !read.has(node.id));
+        return {...round, settingsRead: active.length - unreadSettings.length, unreadSettings};
+      })};
+    }
     if(action==='activity.today'||action==='activity.stats'){
       const state=await this.readActivity(action,args);
       if(state){guard?.(state);return this.execute(state,action,args,actor);}
@@ -197,6 +220,15 @@ export class Store extends ProjectStore {
   dispatchCommand(action:string,args:Row,actor:Row,guard?:(state:Workspace)=>void,
     finish?:(result:any, state:Workspace)=>Promise<FileChanges>,run?:RunIntent) {
     const attachments:FileChanges=new Map();
+    if (action === 'historyPolicy.set') {
+      validateWorkspaceOperation(action, args, actor);
+      return this.withLock(async () => {
+        await this.transaction.recover();
+        const policy = historyPolicy(args, await readHistoryPolicy(this.root));
+        await publish(historyPolicyPath(this.root), JSON.stringify(policy));
+        return policy;
+      });
+    }
     return runWorkspaceTransaction(this, workspaceCommand(this,action,args,actor,async state=>{
       await checkOccupancy(this.root,action,args,actor,state);
       guard?.(state);
@@ -219,7 +251,7 @@ export class Store extends ProjectStore {
   }
 
   execute(state: Workspace, action: string, args: Row, actor: Row, captures?:FileChanges): any {
-    return executeOperation(state, action, args, actor, {
+    const dependencies = {
       readPreset: (novel: Row, input: Row, reader: Row, chapterId?: string) =>
         readSessionPreset(novel, input, reader, chapterId, {
           loadSnapshot: (novelId: string, sessionId?: string) =>
@@ -227,7 +259,10 @@ export class Store extends ProjectStore {
           saveSnapshot: async(path,value) => {if(state.guidance?.[sessionHash(reader.sessionId||'')]===false)return;if(!captures)throw needsCapture;captures.set(path, JSON.stringify(value));},
         }),
       validateProject: (novel: Row) => this.validateProject(novel),
-    });
+    };
+    if (!isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action))
+      return readHistoryPolicy(this.root).then(policy => executeOperation(state, action, args, actor, dependencies, policy));
+    return executeOperation(state, action, args, actor, dependencies);
   }
 }
 

@@ -22,13 +22,20 @@ const components: Components = {
   table: ({children}) => <div className="markdown-table-scroll"><table>{children}</table></div>,
 };
 
+function plainText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(plainText).join('');
+  if (React.isValidElement<{children?: React.ReactNode}>(node)) return plainText(node.props.children);
+  return '';
+}
+
 export const MarkdownReading = memo(function MarkdownReading({text, className = '', label}: {
   text: string; className?: string; label?: string;
 }) {
   let headingSeq = 0;
   const headingTag = (Tag: 'h1' | 'h2' | 'h3') => ({children}: {children?: React.ReactNode}) => {
     headingSeq += 1;
-    const plain = React.Children.toArray(children).map(item => typeof item === 'string' || typeof item === 'number' ? String(item) : '').join('');
+    const plain = plainText(children);
     return <Tag id={markdownHeadingId(plain, headingSeq)}>{children}</Tag>;
   };
   return <article className={'document-prose ' + className} aria-label={label}>

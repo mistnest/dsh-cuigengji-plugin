@@ -60,7 +60,7 @@ function selectProjects(source, selection) {
     }
     for (const b of active(board.nodes)) if (pages.has(b.pageId ?? null)) beats.add(b.id);
     for (const d of active(board.decorations)) if (pages.has(d.pageId ?? null)) decorations.add(d.id);
-  } else if (!n.preset) fail("\u8FD9\u90E8\u4F5C\u54C1\u8FD8\u6CA1\u6709\u5199\u4F5C\u9884\u8BBE");
+  } else if (!n.preset && !(typeof n.creativeMemory === "string" && n.creativeMemory.trim())) fail("\u8FD9\u90E8\u4F5C\u54C1\u8FD8\u6CA1\u6709\u521B\u4F5C\u8BB0\u5FC6\u6216\u5199\u4F5C\u9884\u8BBE");
   if (selection.kind === "chapters" && !chapters.size || selection.kind === "memory" && !nodes.size && !selection.pageIds?.length && !selection.groupIds?.length || selection.kind === "planning" && !pages.size) fail("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u9879\u5185\u5BB9");
   const initialChapters = new Set(chapters), initialNodes = new Set(nodes);
   if (selection.includeDependencies) {
@@ -185,7 +185,13 @@ function selectProjects(source, selection) {
     }
     for (const group of Object.values(result.planning.groups)) for (const ancestor of groupTrail(Object.values(board.groups), group.id)) result.planning.groups[ancestor.id] = copy(ancestor);
   }
-  if (selection.kind === "preset") result.preset = copy(n.preset);
+  if (selection.kind === "preset") {
+    if (n.preset) result.preset = copy(n.preset);
+    if (typeof n.creativeMemory === "string") {
+      result.creativeMemory = n.creativeMemory;
+      result.creativeMemoryRevision = n.creativeMemoryRevision ?? 0;
+    }
+  }
   if (result.directoryOrder) {
     result.directoryOrder = Object.fromEntries(Object.entries(result.directoryOrder).flatMap(([key, order]) => {
       if (key === "graph" || key.startsWith("graph:")) return [[key, order.filter((id) => own(result.nodes, id))]];

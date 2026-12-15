@@ -11,7 +11,7 @@ function validateMemoryMutation(action, args) {
     "expectedHash",
     "requestId",
     "reason",
-    ...action === "graph.update" ? [...fields, "patch"] : ["confirm"]
+    ...action === "graph.update" ? [...fields, "patch", "milestone"] : ["confirm"]
   ]);
   const unknown = Object.keys(args).filter((key) => !allowed.has(key));
   if (unknown.length) error("INVALID_INPUT", `${action} \u4E0D\u652F\u6301\u53C2\u6570\uFF1A${unknown.join("\u3001")}\u3002${action === "graph.update" ? "\u5C40\u90E8\u4FEE\u6539\u7528 patch:{oldText,newText}\uFF0C\u6574\u6BB5\u91CD\u5199\u7528 content\u3002" : "graph.delete \u5220\u9664\u6574\u5F20\u8BBE\u5B9A\u5361\uFF1B\u4EC5\u5220\u9664\u5361\u5185\u63CF\u8FF0\u8BF7\u7528 graph.update \u7684 patch\uFF0CnewText \u4E3A\u7A7A\u5B57\u7B26\u4E32\u3002"}`);

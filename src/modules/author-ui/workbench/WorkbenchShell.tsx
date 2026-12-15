@@ -14,6 +14,7 @@ import {CreativeMemory} from './features/creative-memory/index.tsx';
 import { Preset } from './features/preset/index.tsx';
 import { SessionScope,LibraryScope } from './shared/state.ts';
 import { ResourceState } from './shared/ui.tsx';
+import {ReadTraceDialog} from './shared/ReadTraceDialog.tsx';
 import {WorkbenchHeader} from './shared/WorkbenchHeader.tsx';
 import {RefreshProvider, useWorkbenchRefresh} from './shared/refresh.tsx';
 import {notifyLibraryChanged, subscribeLibraryChanges,subscribeLibrarySwitches} from './shared/library-events.ts';
@@ -31,6 +32,14 @@ export type WorkbenchRPC=(action:string,args:Record<string,unknown>,sessionId?:s
 export interface WorkbenchProps {sessionId:string;rpc:WorkbenchRPC;recordsNavigation?:RecordsNavigation}
 type Book=BookSummary;
 interface Binding {novelId:string}
+const SHOW_AI_REFERENCES_UI = false;
+const upgradeStageMessage = (report?: {status?: string; stage?: string} | null) => {
+  if (!report || report.status !== 'running') return '';
+  if (report.stage === 'backup') return '版本更新中，正在自动备份作品库，文件较多时可能需要 1–2 分钟，请勿强行关闭…';
+  if (report.stage === 'recover') return '正在恢复未完成的写入，请稍候…';
+  if (report.stage === 'migrate' || report.stage === 'verify' || report.stage === 'auxiliary') return '版本更新中，正在校验作品库完整性，请稍候…';
+  return '版本更新准备中，请稍候…';
+};
 
 export function WorkbenchRoot(props:WorkbenchProps) {
   const [epoch,setEpoch]=useState<string>();
@@ -52,7 +61,7 @@ export function WorkbenchRoot(props:WorkbenchProps) {
     const unsubscribe=subscribeLibrarySwitches((value,epoch)=>{if(live&&ready){settled=true;clearTimeout(timer);setBootstrapError('');setEpoch(epoch);setRoot(value);}});
     return()=>{live=false;clearTimeout(timer);unsubscribe();};
   },[props.rpc,props.sessionId,bootstrapAttempt]);
-  const rpc=useCallback<WorkbenchRPC>((action,args,sessionId,signal)=>props.rpc(action,{...args,...(root?{__libraryRoot:root,__libraryEpoch:epoch}:{})},sessionId,signal),[props.rpc,root,epoch]);
+  const rpc=useCallback<WorkbenchRPC>((action,args,sessionId,signal)=>props.rpc(action,{...(root?{__libraryRoot:root,__libraryEpoch:epoch}:{}),...args},sessionId,signal),[props.rpc,root,epoch]);
   if(root===null)return <section className="cuigengji" aria-label="催更姬小说工作台"><style>{styles}</style>{bootstrapError?<div className="notice error" role="alert">{bootstrapError}<button onClick={()=>setBootstrapAttempt(value=>value+1)}>重试</button></div>:<p className="empty" role="status">正在读取作品库…</p>}</section>;
   return <LibraryScope.Provider key={epoch??root} value={root}><SessionScope.Provider value={props.sessionId}><RefreshProvider><PreferencesProvider><DialogProvider><WorkbenchContent {...props} rpc={rpc} /></DialogProvider></PreferencesProvider></RefreshProvider></SessionScope.Provider></LibraryScope.Provider>;
 }
@@ -65,11 +74,11 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
   const hostActive=useSurfaceActivity();
   const {preferences}=useWorkbenchPreferences();
   const {refresh}=useWorkbenchRefresh();
-  const [utility,setUtility]=useState<'settings'|'about'|'variables'|null>(null);
+  const [utility,setUtility]=useState<'settings'|'about'|'variables'|'references'|null>(null);
   const [settingsChild,setSettingsChild]=useState<'creativeMemory'|'data'|null>(null);
   const [viewedNovelId,setViewedNovelId]=useWorkspacePreference<string|null>('view-novel',null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [tick, setTick] = useState(0);
-  const base=useRef<HTMLDivElement>(null);
+  const sectionRef=useRef<HTMLElement>(null),base=useRef<HTMLDivElement>(null);
   const [recordsOpen,setRecordsOpen]=useState(false),[recordsScope,setRecordsScope]=useState<string|null>(null);
   const recordsReturnFocus=useRef<HTMLElement|null>(null);
   const recordsReturnSettings=useRef(false);
@@ -77,13 +86,22 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
   const dismissDialog=useRef(dismiss);dismissDialog.current=dismiss;
   const call:FeatureCall = useCallback((action:string, args:Record<string,unknown> = {},signal?:AbortSignal) => rpc(action, args, sessionId,signal), [rpc, sessionId]);
   const resource = useWorkspaceResource<[Book[],Binding|null,{enabled:boolean}]>(signal=>call('workbench.view',{view:'library'},signal),[call,tick],[call]);
+  const [loadingNote,setLoadingNote]=useState('');
+  const waitingInitialLoad = resource.loading && resource.value === null;
+  useEffect(()=>{
+    if(!waitingInitialLoad){setLoadingNote('');return;}
+    let live=true,interval:ReturnType<typeof setInterval>|undefined;
+    const poll=()=>{void call('maintenance.status').then(report=>{if(live)setLoadingNote(upgradeStageMessage(report));}).catch(()=>{});};
+    const timer=setTimeout(()=>{if(!live)return;poll();interval=setInterval(poll,2000);},1200);
+    return()=>{live=false;clearTimeout(timer);if(interval)clearInterval(interval);};
+  },[waitingInitialLoad,call]);
   const [library=[],binding=null,guidance]=resource.value||[];
   const books=library.filter(book=>!book.archived), recycledCount=library.length-books.length;
   useEffect(()=>subscribeLibraryChanges(()=>setTick(value=>value+1)),[]);
   const novelId = books.some(n=>n.id===viewedNovelId)?viewedNovelId||undefined:binding?.novelId;
   const novel = books.find(n => n.id === novelId);
   const navigation=useWorkbenchNavigation(sessionId,novelId);
-  const {tab,homeOpen,referenceReturn,openManagement,openTransfer,managementBack,transferVisit,transferInitial,manageInitial,jump}=navigation;
+  const {tab,referenceTarget,homeOpen,referenceReturn,openManagement,openTransfer,managementBack,transferVisit,transferInitial,manageInitial,jump}=navigation;
   const showHome=homeOpen||(!novelId&&!['data','manage'].includes(tab));
   const openRecords=useCallback((scope:string|null,fromSettings=false)=>{
     recordsReturnSettings.current=fromSettings;
@@ -100,18 +118,28 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
     const unsubscribe=recordsNavigation.subscribe(sessionId,consume);consume();return unsubscribe;
   },[recordsNavigation,sessionId,Boolean(resource.value),binding?.novelId,openRecords]);
   useEffect(()=>{
-    const outside=(event:PointerEvent)=>{document.querySelectorAll<HTMLDetailsElement>('.cuigengji details.menu[open]').forEach(menu=>{if(!menu.contains(event.target as Node))menu.open=false;});};
+    if(!hostActive)return;
+    const root=sectionRef.current;if(!root)return;
+    const outside=(event:PointerEvent)=>{root.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach(menu=>{if(!menu.contains(event.target as Node))menu.open=false;});};
     const keydown=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'){document.querySelectorAll<HTMLDetailsElement>('.cuigengji details.menu[open]').forEach(menu=>{menu.open=false;menu.querySelector('summary')?.focus();});}
+      if(event.key==='Escape'){
+        if(event.target instanceof Element&&event.target.closest('details.tree-group-menu[open]'))return;
+        const openMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>('details.menu[open]'));
+        if(openMenus.length){
+          event.preventDefault();event.stopPropagation();
+          openMenus.forEach(menu=>{menu.open=false;menu.querySelector('summary')?.focus();});
+          return;
+        }
+      }
       if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='s'){
         const target=event.target instanceof Element?event.target:document.activeElement;
         if(target?.closest('.cuigengji,.utility-modal,.cuigengji-dialog'))event.preventDefault();
       }
     };
-    const activate=(event:MouseEvent)=>{const target=event.target instanceof Element?event.target:null;const menu=target?.closest<HTMLDetailsElement>('details.menu');if(menu&&target?.closest('button'))menu.open=false;};
-    document.addEventListener('click',activate);document.addEventListener('pointerdown',outside);document.addEventListener('keydown',keydown);
-    return()=>{document.removeEventListener('click',activate);document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',keydown);};
-  },[]);
+    const activate=(event:MouseEvent)=>{const target=event.target instanceof Element?event.target:null;const menu=target?.closest<HTMLDetailsElement>('details.menu');if(menu&&root.contains(menu)&&target?.closest('button'))menu.open=false;};
+    document.addEventListener('click',activate);document.addEventListener('pointerdown',outside);document.addEventListener('keydown',keydown,true);
+    return()=>{document.removeEventListener('click',activate);document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',keydown,true);};
+  },[hostActive]);
   const running = useRef(false);
   const run:FeatureRun = async fn => {
     if (running.current) return;
@@ -142,26 +170,28 @@ function WorkbenchContent({ sessionId, rpc, recordsNavigation }:WorkbenchProps) 
   const childBack=settingsChild===tab?{onBack:()=>{managementBack.onBack();setSettingsChild(null);setUtility('settings');},backLabel:'返回设置'}:managementBack;
   const manageProps={call,novelId,novel,run,busy,tick,initialView:manageInitial,onTransfer:openTransfer,...childBack};
   useEffect(()=>{if(base.current)base.current.inert=recordsOpen;},[recordsOpen]);
-  return <section className="cuigengji" data-motion={preferences.motion} style={{'--prose-size':`${preferences.fontSize}px`,'--prose-leading':preferences.leading} as React.CSSProperties} aria-label="催更姬小说工作台">
+  return <section ref={sectionRef} className="cuigengji" data-motion={preferences.motion} style={{'--prose-size':`${preferences.fontSize}px`,'--prose-leading':preferences.leading} as React.CSSProperties} aria-label="催更姬小说工作台">
     <style>{styles}{guidanceStyle}</style>
     <SurfaceActivity.Provider value={hostActive&&!recordsOpen}><div className="workbench-base" ref={base} aria-hidden={recordsOpen||undefined}>
-    <WorkbenchHeader home={showHome} novelId={novelId} novelTitle={novel?.title} tab={tab} showTabs={navigation.route.kind==='book'} books={books} boundNovelId={binding?.novelId} guidanceEnabled={guidance?.enabled} busy={busy} refreshing={resource.loading} onHome={()=>{setSettingsChild(null);navigation.goHome();}} onTab={page=>{setSettingsChild(null);navigation.openBookPage(page as BookPage);}} onSelectBook={id=>{setSettingsChild(null);setViewedNovelId(id);navigation.openBookPage(navigation.route.kind==='book'?navigation.route.page:'chapters');}} onBindCurrent={novelId?()=>void run(()=>call('binding.set',{novelId})):undefined} onRefresh={refresh} onSettings={()=>setUtility('settings')} onAbout={()=>setUtility('about')}/>
+    <WorkbenchHeader home={showHome} novelId={novelId} novelTitle={novel?.title} tab={tab} showTabs={navigation.route.kind==='book'} books={books} boundNovelId={binding?.novelId} guidanceEnabled={guidance?.enabled} busy={busy} refreshing={resource.loading} onHome={()=>{setSettingsChild(null);navigation.goHome();}} onTab={page=>{setSettingsChild(null);navigation.openBookPage(page as BookPage);}} onSelectBook={id=>{setSettingsChild(null);setViewedNovelId(id);navigation.openBookPage(navigation.route.kind==='book'?navigation.route.page:'chapters');}} onBindCurrent={novelId?()=>void run(()=>call('binding.set',{novelId})):undefined} onReferences={SHOW_AI_REFERENCES_UI?()=>setUtility('references'):undefined} onRefresh={refresh} onSettings={()=>setUtility('settings')} onAbout={()=>setUtility('about')}/>
     {error && <div className="notice error" role="alert">{error}<button onClick={()=>setError('')}>关闭提示</button></div>}
 
-    <SurfaceActivity.Provider value={hostActive&&!recordsOpen&&!utility}><ResourceState resource={resource}>
+    <SurfaceActivity.Provider value={hostActive&&!recordsOpen&&!utility}><ResourceState resource={resource} loadingText={loadingNote||undefined}>
       {homeOpen?<Welcome {...welcomeProps}/>:tab==='data'?<TransferPage key={transferVisit} {...{call,run,busy,novelId}} {...childBack} initial={transferInitial||undefined} onOpen={openNovel}/>:<>
       {!novelId ? (tab==='manage'?<Manage {...manageProps}/>:<Welcome {...welcomeProps}/>) : <div className="workbench-body" key={novelId}>
         {referenceReturn&&<div className="return-strip"><button onClick={()=>{navigation.backFromReference();}}>‹ 返回{({chapters:'正文',plan:'规划',memory:'设定',creativeMemory:'记忆'})[referenceReturn]||'上一页'}</button></div>}
-        {tab==='chapters' && <Chapters {...{call,novelId,tick,run,busy}} onTransfer={openTransfer} onLocate={(kind:string,id:string)=>kind==='memory'?jump('memory','memory-selected',id):jump('plan','planning-selected',id)}/>}
-        {tab==='memory' && <Memory {...{call,novelId,tick,run,busy}} novelTitle={novel?.title} onTransfer={openTransfer}/>}
-        {tab==='plan' && <Planning {...{call,novelId,tick,run,busy}} novelTitle={novel?.title} onTransfer={openTransfer} onMemory={(id:string)=>jump('memory','memory-selected',id)} onChapter={(id:string)=>jump('chapters','chapter',id)}/>}
+        {tab==='chapters' && <Chapters {...{call,novelId,tick,run,busy,referenceTarget}} onTransfer={openTransfer} onLocate={(kind:string,id:string)=>kind==='memory'?jump('memory','memory-selected',id):jump('plan','planning-selected',id)}/>}
+        {tab==='memory' && <Memory {...{call,novelId,tick,run,busy,referenceTarget}} novelTitle={novel?.title} onTransfer={openTransfer} onChapter={(id:string)=>jump('chapters','chapter',id)}/>}
+        {tab==='plan' && <Planning {...{call,novelId,tick,run,busy,referenceTarget}} novelTitle={novel?.title} onTransfer={openTransfer} onMemory={(id:string)=>jump('memory','memory-selected',id)} onChapter={(id:string)=>jump('chapters','chapter',id)}/>}
         {tab==='creativeMemory' && <CreativeMemory {...{call,novelId,run,busy,tick}} {...(navigation.route.kind==='management'?childBack:{})} onLegacy={()=>openManagement('preset')}/>}
-        {tab==='preset' && <Preset {...{call,novelId,run,busy}} backLabel="返回创作记忆" onBack={()=>openManagement('creativeMemory')} onTransfer={openTransfer}/>}
+        {tab==='preset' && <Preset {...{call,novelId,run,busy,tick}} backLabel="返回创作记忆" onBack={()=>settingsChild==='creativeMemory'?openManagement('creativeMemory'):navigation.openBookPage('creativeMemory')} onTransfer={openTransfer}/>}
         {tab==='manage' && <Manage {...manageProps}/>}
       </div>}
       </>}
     </ResourceState></SurfaceActivity.Provider>
-    {utility==='settings'&&<PreferencesDialog onVariables={novelId?()=>setUtility('variables'):undefined} close={()=>setUtility(null)} call={call} guidance={{enabled:guidance?.enabled,disabled:busy||resource.loading,onToggle:toggleGuidance}} onData={()=>{setUtility(null);setSettingsChild('data');openTransfer({mode:'export',selection:{kind:'workspace'}});}} novelTitle={novel?.title} onPreset={novelId?()=>{setUtility(null);setSettingsChild('creativeMemory');openManagement('creativeMemory');}:undefined} onRecords={()=>openRecords(novelId||null,true)}/>}
+    {SHOW_AI_REFERENCES_UI&&utility==='references'&&novelId&&<ReadTraceDialog {...{call,novelId}} close={()=>setUtility(null)}
+      locate={(kind,id)=>kind==='chapter'?jump('chapters','chapter',id):kind==='setting'?jump('memory','memory-selected',id):jump('plan','planning-selected',id)}/>}
+    {utility==='settings'&&<PreferencesDialog onVariables={novelId?()=>setUtility('variables'):undefined} close={()=>setUtility(null)} call={call} guidance={{enabled:guidance?.enabled,disabled:busy||resource.loading,onToggle:toggleGuidance}} hostError={error} onClearHostError={()=>setError('')} onData={()=>{setUtility(null);setSettingsChild('data');openTransfer({mode:'export',selection:{kind:'workspace'}});}} novelTitle={novel?.title} onPreset={novelId?()=>{setUtility(null);setSettingsChild('creativeMemory');openManagement('creativeMemory');}:undefined} onRecords={()=>openRecords(novelId||null,true)}/>}
     {utility==='about'&&<AboutDialog close={()=>setUtility(null)}/>}
     {utility==='variables'&&novelId&&<VariablesDialog rpc={(action,args,_id,signal)=>call(action,args,signal)} novelId={novelId} title={novel?.title} onClose={()=>setUtility('settings')}/>}
     </div></SurfaceActivity.Provider>

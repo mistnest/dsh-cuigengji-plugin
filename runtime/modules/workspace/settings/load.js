@@ -34,7 +34,7 @@ async function loadSettingRecords(novel, action, args, read) {
       }
     }
   }
-  if (["graph.get", "graph.update", "graph.delete", "graph.restore", "graph.history", "graph.continue", "graph.directory.move"].includes(action)) {
+  if (["graph.get", "graph.update", "graph.delete", "graph.restore", "graph.history", "graph.version.pin", "graph.version.pin", "graph.continue", "graph.directory.move"].includes(action)) {
     nodeIds.add(args.nodeId);
   }
   if (["graph.duplicate", "graph.remove"].includes(action) && Array.isArray(args.members)) {
@@ -61,6 +61,7 @@ async function loadSettingRecords(novel, action, args, read) {
     "graph.remove",
     "graph.restore",
     "graph.history",
+    "graph.version.pin",
     "graph.layout",
     "graph.arrange",
     "graph.move",

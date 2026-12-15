@@ -1,3 +1,5 @@
+import { chapterReferences } from "../cleanup/history.js";
+import { defaultHistoryPolicy, humanEditMetadata, milestoneRequested, pinVersion, saveVersion } from "../cleanup/policy.js";
 import { isDeepStrictEqual } from "node:util";
 import { checkDirectorySnapshot, directorySnapshot, planChapterMove } from "./order.js";
 import { findProse, replaceLiteral } from "./find.js";
@@ -5,9 +7,10 @@ import { readChapter } from "./query.js";
 import { chapterMetadata } from "../queries/common.js";
 import { markSettingsStale } from "../settings/records.js";
 import { cas, fail, get, hash, now, record, source, text, touch } from "../operations/records.js";
-function version(chapter, actor, reason) {
+function version(novel, chapter, actor, policy, reason, metadata = {}) {
   chapter.contentHash = hash(chapter.content);
-  chapter.versions.push({
+  chapter.versions = saveVersion(chapter.versions, {
+    ...metadata,
     revision: chapter.revision,
     content: chapter.content,
     contentHash: chapter.contentHash,
@@ -18,13 +21,13 @@ function version(chapter, actor, reason) {
     timestamp: now(),
     actor: source(actor),
     reason: reason || ""
-  });
+  }, policy, (value) => chapterReferences(novel, chapter.id, value.revision).length > 0);
 }
 function ordering(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) fail("INVALID_INPUT", "order \u5FC5\u987B\u662F\u6709\u9650\u6570\u5B57");
   return value;
 }
-function manuscriptAction(n, action, a, actor) {
+function manuscriptAction(n, action, a, actor, policy = defaultHistoryPolicy) {
   if (action === "volume.list") return Object.values(n.volumes).filter((v) => a.includeDeleted || !v.deleted).sort((x, y) => x.order - y.order);
   if (action === "volume.create") {
     const v = record({ title: text(a.title, "title"), order: ordering(a.order ?? Object.keys(n.volumes).length), deleted: false });
@@ -42,10 +45,10 @@ function manuscriptAction(n, action, a, actor) {
       for (const c of chapters) {
         if (a.chapterPolicy === "delete") {
           c.deleted = true;
-          markSettingsStale(n, c.id, actor);
+          markSettingsStale(n, c.id, actor, policy);
         } else c.volumeId = null;
         touch(c);
-        version(c, actor, "\u5377\u5220\u9664");
+        version(n, c, actor, policy, "\u5377\u5220\u9664");
       }
       v.deleted = true;
     } else {
@@ -77,8 +80,8 @@ function manuscriptAction(n, action, a, actor) {
       if (!next.count) continue;
       chapter.content = next.content;
       touch(chapter);
-      version(chapter, actor, "\u4F5C\u8005\u6279\u91CF\u66FF\u6362\u6B63\u6587");
-      markSettingsStale(n, chapter.id, actor);
+      version(n, chapter, actor, policy, "\u4F5C\u8005\u6279\u91CF\u66FF\u6362\u6B63\u6587");
+      markSettingsStale(n, chapter.id, actor, policy);
       count += next.count;
       changed.push(chapterMetadata(chapter));
     }
@@ -104,7 +107,7 @@ function manuscriptAction(n, action, a, actor) {
   if (action === "chapter.create") {
     if (a.volumeId && get(n.volumes, a.volumeId, "\u5377").deleted) fail("DELETED", "\u5377\u5DF2\u5220\u9664");
     const c = record({ contentHash: "", title: text(a.title, "title"), volumeId: a.volumeId || null, order: ordering(a.order ?? Object.keys(n.chapters).length), content: text(a.content ?? "", "content", true), deleted: false, versions: [] });
-    version(c, actor, a.reason);
+    version(n, c, actor, policy, a.reason);
     n.chapters[c.id] = c;
     touch(n);
     return chapterMetadata(c);
@@ -120,7 +123,7 @@ function manuscriptAction(n, action, a, actor) {
         chapter.order = placement.order;
         chapter.volumeId = placement.volumeId;
         touch(chapter);
-        version(chapter, actor, "\u8C03\u6574\u7AE0\u8282\u76EE\u5F55");
+        version(n, chapter, actor, policy, "\u8C03\u6574\u7AE0\u8282\u76EE\u5F55");
       }
       touch(n);
     }
@@ -138,8 +141,11 @@ function manuscriptAction(n, action, a, actor) {
       if (a.revision !== void 0 && !c.versions.some((v) => v.revision === a.revision)) fail("NOT_FOUND", "\u5386\u53F2\u7AE0\u8282\u7248\u672C\u4E0D\u5B58\u5728");
       return c.versions.filter((v) => a.revision === void 0 || v.revision === a.revision).map(({ content, ...v }) => ({ ...v, ...a.includeContent ? { content } : {} }));
     }
+    if (action === "chapter.version.pin") return pinVersion(c.versions, a, actor);
+    const milestone = action === "chapter.update" && milestoneRequested(a, actor);
     if (!["chapter.update", "chapter.delete", "chapter.restore"].includes(action)) fail("UNKNOWN_ACTION", action);
     cas(c, a);
+    const beforeContent = c.content, beforeTitle = c.title;
     if (action === "chapter.delete") {
       if (a.confirm !== true) fail("CONFIRM_REQUIRED", "\u5220\u9664\u9700\u8981 confirm:true");
       c.deleted = true;
@@ -167,8 +173,10 @@ function manuscriptAction(n, action, a, actor) {
       }
     }
     touch(c);
-    version(c, actor, a.reason);
-    markSettingsStale(n, c.id, actor);
+    version(n, c, actor, policy, a.reason, milestone ? { milestone: true } : action === "chapter.update" ? humanEditMetadata(actor) : {});
+    if (action !== "chapter.update" || c.content !== beforeContent || c.title !== beforeTitle) {
+      markSettingsStale(n, c.id, actor, policy);
+    }
     touch(n);
     return chapterMetadata(c);
   }

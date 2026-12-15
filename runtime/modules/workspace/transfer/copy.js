@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { ensurePlanning } from "../planning/rules/model.js";
 import { validatePreset } from "../presets/index.js";
-import { copy, newNovel, own } from "./model.js";
+import { presetMarkdown } from "../presets/markdown.js";
+import { memoryText } from "../creative-memory/document.js";
+import { copy, fail, newNovel, own } from "./model.js";
 import { directoryKey, orderedDirectory } from "../cards/directory/order.js";
 const idMap = (map = {}) => new Map(Object.keys(map).map((id) => [id, randomUUID()]));
 const remap = (map, id) => id ? map.get(id) ?? null : null;
@@ -13,8 +15,35 @@ function uniqueName(name, items) {
   while (names.has(candidate)) candidate = `${name} \xB7 \u5BFC\u5165 ${index++}`;
   return candidate;
 }
+function extractCreativeMemory(source) {
+  if (typeof source.creativeMemory === "string" && source.creativeMemory.trim()) return source.creativeMemory.trim();
+  if (source.preset) {
+    const enabled = presetMarkdown(source.preset.blocks).trim();
+    if (enabled) return enabled;
+    const fallback = source.preset.blocks.filter((b) => !b.marker && b.content?.trim()).map((b) => "## " + (b.name || b.identifier).replace(/[\r\n]+/g, " ") + "\n\n" + b.content).join("\n\n").trim();
+    if (fallback) return fallback;
+  }
+  return "";
+}
+function mergeCreativeMemory(target, source, policy) {
+  const incoming = extractCreativeMemory(source);
+  if (!incoming) fail("\u6587\u4EF6\u4E2D\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u521B\u4F5C\u8BB0\u5FC6\u6216\u6709\u6548\u63D0\u793A\u8BCD\u5185\u5BB9");
+  const current = memoryText(target).trim();
+  const next = policy === "replace" || !current ? incoming : `${current}
+
+${incoming}`;
+  const prevRev = target.creativeMemoryRevision ?? (typeof target.creativeMemory === "string" ? 0 : target.preset?.revision ?? 0);
+  target.creativeMemory = next;
+  target.creativeMemoryRevision = prevRev + 1;
+}
 function copyInto(source, target, options) {
   const n = copy(source), time = (/* @__PURE__ */ new Date()).toISOString();
+  if (options.intent === "creativeMemory") {
+    mergeCreativeMemory(target, n, options.presetPolicy || "append");
+    target.revision++;
+    target.updatedAt = time;
+    return;
+  }
   const copyImages = (kind, ids) => {
     for (const [key, gallery] of Object.entries(n.cardImages || {})) {
       if (!key.startsWith(kind + ":")) continue;
@@ -200,6 +229,10 @@ function mergePreset(target, preset, policy) {
 function copyWork(source, options) {
   const result = newNovel(options.title?.trim() || source.title);
   result.description = source.description || "";
+  if (options.intent === "creativeMemory") {
+    copyInto(source, result, { ...options, presetPolicy: "replace" });
+    return result;
+  }
   if (typeof source.creativeMemory === "string") {
     result.creativeMemory = source.creativeMemory;
     result.creativeMemoryRevision = source.creativeMemoryRevision ?? 0;
@@ -209,5 +242,6 @@ function copyWork(source, options) {
 }
 export {
   copyInto,
-  copyWork
+  copyWork,
+  extractCreativeMemory
 };

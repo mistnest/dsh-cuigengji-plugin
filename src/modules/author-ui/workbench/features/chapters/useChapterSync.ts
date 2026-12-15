@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useSyncExternalStore} from 'react';
-import {useDraftScope} from '../../shared/state.ts';
+import {trackActiveDraft,useDraftScope} from '../../shared/state.ts';
 import {chapterDraftKey, openChapterDraft} from './draft-sessions.ts';
 import type {Chapter} from './sync.ts';
 
@@ -12,6 +12,8 @@ export function useChapterSync({novelId,chapterId,initial,latest,read,write,onSa
   const controller = useMemo(() => openChapterDraft(key, initial, {read, write, onSaved}), [key]);
   controller.options={...controller.options,read,write,onSaved};
   const state=useSyncExternalStore(controller.subscribe,controller.snapshot,controller.snapshot);
+  const unsaved=controller.dirty||state.phase==='conflict'||state.phase==='error';
+  useEffect(()=>{trackActiveDraft(key,unsaved);return()=>trackActiveDraft(key,false);},[key,unsaved]);
   useEffect(()=>{void controller.refresh();void controller.flush();return()=>{void controller.flush();};},[controller]);
   useEffect(()=>{if(latest&&latest.revision>controller.state.base.revision)void controller.refresh();},[controller,latest?.revision,state.base.revision]);
   useEffect(()=>{

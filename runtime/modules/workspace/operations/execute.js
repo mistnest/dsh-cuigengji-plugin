@@ -15,6 +15,7 @@ import { settingsAction } from "../settings/actions.js";
 import { relationAction } from "../settings/relations.js";
 import { tavernAction } from "../settings/tavern.js";
 import { cleanupAction } from "../cleanup/actions.js";
+import { defaultHistoryPolicy } from "../cleanup/policy.js";
 import { fail, get } from "./records.js";
 const libraryNovelActions = /* @__PURE__ */ new Set(["novel.list", "novel.create", "novel.import"]);
 const bindingActions = /* @__PURE__ */ new Set(["binding.get", "binding.set", "novel.focus", "guidance.get", "guidance.set"]);
@@ -30,7 +31,7 @@ function activityAction(state, action, args, actor) {
   if (actor.kind !== "human") fail("HUMAN_REQUIRED", "\u5199\u4F5C\u8BB0\u5F55\u4F9B\u4F5C\u8005\u67E5\u770B");
   return rangeActivity(state, args);
 }
-function executeOperation(state, action, args, actor, { readPreset, validateProject }) {
+function executeOperation(state, action, args, actor, { readPreset, validateProject }, policy = defaultHistoryPolicy) {
   if (libraryNovelActions.has(action)) return libraryNovelAction(state, action, args);
   if (bindingActions.has(action)) return bindingAction(state, action, args, actor);
   if (action === "cleanup.preview" || action === "cleanup.apply") return cleanupAction(state, action, args, validateProject);
@@ -43,9 +44,9 @@ function executeOperation(state, action, args, actor, { readPreset, validateProj
   if (namespace === "image") return cardImageAction(novel, action, args, actor);
   const recycledAllowed = actor.kind === "human" && ["novel.get", "novel.export", ...novelLifecycleActions].includes(action);
   if (novel.archived && !recycledAllowed) fail("NOVEL_RECYCLED", "\u4F5C\u54C1\u5DF2\u5728\u56DE\u6536\u7AD9\uFF0C\u8BF7\u5148\u6062\u590D\u4F5C\u54C1");
-  if (namespace === "chapter" || namespace === "volume") return manuscriptAction(novel, action, args, actor);
+  if (namespace === "chapter" || namespace === "volume") return manuscriptAction(novel, action, args, actor, policy);
   const handler = bookHandlers.get(namespace);
-  if (handler) return handler(novel, action, args, actor);
+  if (handler) return handler(novel, action, args, actor, policy);
   if (namespace === "novel") return novelAction(state, novel, action, args, binding);
   if (action === "creativeMemory.read") return memoryRead(novel, args);
   if (action === "creativeMemory.update") return memoryUpdate(novel, args);

@@ -35,7 +35,7 @@ function Companion({ rpc, sessionId, openDetails, openConversation,sessionStatus
   const [open, setOpen] = useState<'bubble' | 'menu' | null>(null);
   const [bubbleIndex,setBubbleIndex]=useState(0);
   const [writingOpen,setWritingOpen]=useState(false);
-  const companion=useCompanionPresentation(rpc,bubbleIndex,sessionId,open!=='menu');
+  const companion=useCompanionPresentation(rpc,bubbleIndex,sessionId,open!=='menu',{prose:stats.proseAdded,setting:stats.settingAdded});
   const view=usePetViewport(),appearance=companion.value?.appearance,drag=usePetDrag(view,appearance?.snap as any,appearance?.scale||1,appearance?.snapZones);
   const overlapsCorner=drag.position.right<128&&drag.position.bottom<96;
   useEffect(()=>{
@@ -122,7 +122,7 @@ function Companion({ rpc, sessionId, openDetails, openConversation,sessionStatus
         </>}
       </div>}
       <div className="pet-companion-character" ref={avatar}>
-        <div style={{transform:`scale(${appearance?.scale||1}) scaleX(${Boolean(appearance?.flipped)!==Boolean(appearance?.autoFlip&&view.width-drag.position.right-112<12+56*((appearance?.scale||1)-1))?-1:1})`,transformOrigin:'center bottom'}}><PetAvatar role={role} mood={mood} floating onPointerDown={e=>{drag.onPointerDown(e);if(e.button===0)void companion.request('press');}} onPointerUp={()=>void companion.request('release')}
+        <div style={{transform:`scale(${appearance?.scale||1}) scaleX(${Boolean(appearance?.flipped)!==Boolean(appearance?.autoFlip&&view.width-drag.position.right-112<12+56*((appearance?.scale||1)-1))?-1:1})`,transformOrigin:'center bottom'}}><PetAvatar role={role} mood={mood} floating onPointerDown={e=>{drag.onPointerDown(e);if(e.button===0)void companion.request('press');}} onPointerUp={e=>{if(e.button===0)void companion.request('release');}}
           onClick={event => { if (!drag.acceptClick(event)) return; interact();if(open){dismiss();if(open==='bubble'&&companion.value?.advanceOnClick)setBubbleIndex(n=>n+1);}else setOpen('bubble'); }}
           onContextMenu={event => { event.preventDefault();dismiss();setOpen('menu'); }}>{companion.value?.appearance.roleAssetId&&<UsageAsset rpc={rpc} id={companion.value.appearance.roleAssetId} style={{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'}}/>}</PetAvatar>
         </div>

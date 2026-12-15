@@ -18,7 +18,8 @@ export interface BookReads {
   chapter(id: string, history?: boolean): Promise<void>;
   memoryIndex(): Promise<void>;
   node(id: string): Promise<void>;
-  nodeHistory(id: string): Promise<void>;
+  settingHistorySummaries?(): Record<string, Row[]>;
+  nodeHistory(id: string, materialize?: boolean): Promise<void>;
   section(field: BookSection): Promise<void>;
   board(): Promise<void>;
   planningPageIds(): Iterable<string | null>;

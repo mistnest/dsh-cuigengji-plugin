@@ -1,3 +1,4 @@
+import type {HistoryMetadata} from '../cleanup/policy.ts';
 import type { Board } from '../planning/types.ts';
 import type { CollaborationData, CollaborationProgress } from './legacy/types.ts';
 import type { Group } from '../settings/rules/groups.ts';
@@ -20,7 +21,7 @@ export interface Volume extends Entity {
   title: string;
   order: number;
 }
-export interface ChapterVersion {
+export interface ChapterVersion extends HistoryMetadata {
   revision: number;
   content: string;
   contentHash: string;
@@ -57,7 +58,8 @@ export interface MemoryFields extends Entity {
   pageId?: string | null;
   tavern?: { fingerprint: string; format: string; index: number };
 }
-export interface MemoryVersion {
+export interface MemoryVersion extends HistoryMetadata {
+  timestamp?: string;
   revision: number;
   content: string;
   contentHash: string;

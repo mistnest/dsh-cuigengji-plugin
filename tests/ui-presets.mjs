@@ -18,7 +18,7 @@ try {
   await enter();
   const upload=async(raw,{name='preset.json',mimeType='application/json',policy='replace'}={})=>{if(!await page.getByLabel('导入文件',{exact:true}).isVisible())await page.getByRole('button',{name:'导入预设',exact:true}).click();await expect(page.getByRole('heading',{name:'导入写作预设',exact:true})).toBeVisible();await page.getByLabel('导入文件',{exact:true}).setInputFiles({name,mimeType,buffer:Buffer.from(typeof raw==='string'?raw:JSON.stringify(raw))});await expect(page.getByRole('button',{name:'确认导入',exact:true})).toBeEnabled();await expect(page.getByLabel('目标作品',{exact:true})).toHaveCount(0);await expect(page.getByRole('group',{name:'内容类型',exact:true})).toHaveCount(0);if(await page.getByLabel('现有预设',{exact:true}).count())await page.getByLabel('现有预设',{exact:true}).selectOption(policy);};
   const parse=async()=>{await expect(page.getByRole('button',{name:'确认导入',exact:true})).toBeEnabled();await page.getByRole('button',{name:'确认导入',exact:true}).click();await expect(page.getByRole('heading',{name:'导入完成',exact:true})).toBeVisible();await page.getByRole('button',{name:'‹ 返回写作预设',exact:true}).click();await expect(page.getByRole('heading',{name:'写作预设',exact:true})).toBeVisible();};
-  const newerNotice=page.getByText('已保存的预设有更新，当前草稿仍保留。可保存后核对，或在预设设置里读取最新版本。',{exact:true});
+  const newerNotice=page.getByText('已保存的预设有更新，当前草稿仍保留。直接保存会被版本保护拒绝；请先在下方「预设设置」读取已保存版本后再合并修改。',{exact:true});
   const save=async()=>{await page.getByLabel('启用',{exact:true}).check();await page.getByRole('button',{name:'保存预设',exact:true}).click();await expect(page.getByRole('button',{name:'保存预设',exact:true})).toBeDisabled();await expect(newerNotice).toHaveCount(0);};
   const input={name:'规则忽略校验',prompts:[{identifier:'a',name:'宏与角色',role:'assistant',content:'请保持 {{char}} 的叙述视角。',injection_position:1,injection_trigger:['continue']},{identifier:'b',name:'停用条目',content:'不启用'},{identifier:'history',marker:true}],prompt_order:[{character_id:7,order:[{identifier:'b',enabled:true}]},{character_id:100001,order:[{identifier:'a',enabled:true},{identifier:'b',enabled:false},{identifier:'history',enabled:true}]}]};
   await upload(input);await expect(page.getByLabel('提示词排列')).toHaveValue('100001');await parse();await save();
@@ -136,8 +136,7 @@ try {
   await memoryEditor.fill('## 对话\n\n先写前半句，再补后半句。');
   await page.getByRole('button',{name:'保存记忆',exact:true}).click();
   await page.getByRole('button',{name:'完成',exact:true}).click();
-  const afterPrepend=(await call('creativeMemory.read',{novelId,full:true})).content;
-  expect(afterPrepend).toMatch(/## 序幕\n\n远端插入的序幕。[\s\S]*## 视角[\s\S]*## 对话\n\n先写前半句，再补后半句。/);
+  await expect.poll(async()=>(await call('creativeMemory.read',{novelId,full:true})).content).toMatch(/## 序幕\n\n远端插入的序幕。[\s\S]*## 视角[\s\S]*## 对话\n\n先写前半句，再补后半句。/);
   const imported='## 卷末\n\n在此揭谜。**留白**，再写 `尾声`。\n\n> 转折\n\n1. 离开\n   - 告别\n\n| 人物 | 选择 |\n| --- | --- |\n| 师父 | 沉默 |';
   await page.getByLabel('导入创作记忆',{exact:true}).setInputFiles({name:'memory.md',mimeType:'text/markdown',buffer:Buffer.from(imported)});
   await expect(previewMemory.getByRole('heading',{name:'卷末',level:2})).toBeVisible();

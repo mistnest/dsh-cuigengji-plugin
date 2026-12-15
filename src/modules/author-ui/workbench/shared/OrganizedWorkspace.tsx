@@ -57,7 +57,7 @@ export function OrganizedWorkspace({scopeKey, title, count, sidebar, tools, chil
     <div className="workspace-layout">
       <div className="workspace-stage"><OverviewPage active>{children}</OverviewPage></div>
       {narrow && open && <button className="workspace-sidebar-scrim" aria-label="关闭组织侧栏" onClick={closeSidebar}/>}
-      <aside ref={side} style={{width:geometry.directory}} className="workspace-sidebar" aria-label="内容组织" role={narrow?'dialog':undefined} aria-modal={narrow&&open||undefined} hidden={!open} onKeyDown={event=>{
+      <aside ref={side} style={{width:geometry.directory}} className="workspace-sidebar" aria-label="内容组织" role={narrow?'dialog':undefined} aria-modal={narrow&&open||undefined} data-edge-right={width>0&&geometry.directory>=width-8&&!detail?'true':undefined} hidden={!open} onKeyDown={event=>{
         if(!narrow)return;
         if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeSidebar();}
         if(event.key==='Tab'){const controls=Array.from(side.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,summary')).filter(el=>el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}

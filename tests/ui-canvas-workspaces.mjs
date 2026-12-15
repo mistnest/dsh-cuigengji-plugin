@@ -75,11 +75,11 @@ try{
  await button('设定').click();await showOrganization(page);await button('适应视图').click();await expect(page.getByRole('listbox',{name:'设定画布'})).toHaveCount(0);
  await button('收纳文件夹 雨城人物').click();await expect(card(a.id)).toHaveCount(0);await expect(folder(mg.id)).toContainText('2 条外部连接');await button('展开文件夹 雨城人物').click();
  await page.getByRole('textbox',{name:'搜索设定',exact:true}).fill('守卫');await expect(entry(a.id)).toBeVisible();await expect(card(c.id)).toBeVisible();await button('清除目录搜索').click();
- await button('新建文件夹').click();await prompt('新建文件夹名称','外城设定');const outer=(await run('graph.groups')).find(g=>g.name==='外城设定');
+ await button('新建文件夹').click();await prompt('新建文件夹名称','外城设定');let outer;await expect.poll(async()=>{outer=(await run('graph.groups')).find(g=>g.name==='外城设定');return Boolean(outer);}).toBe(true);
  const folderRow=id=>page.locator(`.tree-folder[data-tree-id="${id}"]>.tree-folder-row`);
  await folderRow(outer.id).getByRole('button',{name:'外城设定',exact:true}).click();await expect(page.locator('.setting-card')).toHaveCount(0);await expect(page.getByRole('navigation',{name:'设定路径'})).toContainText('外城设定');
  await folderRow(outer.id).getByRole('button',{name:'外城设定',exact:true}).click({button:'right'});await folderRow(outer.id).locator('.menu-panel').getByRole('button',{name:'新建子文件夹',exact:true}).click();await prompt('新建子文件夹名称','城外势力');
- const newGroup=(await run('graph.groups')).find(g=>g.name==='城外势力');expect(newGroup.parentId).toBe(outer.id);
+ let newGroup;await expect.poll(async()=>{newGroup=(await run('graph.groups')).find(g=>g.name==='城外势力');return newGroup?.parentId;}).toBe(outer.id);
  await folderRow(newGroup.id).getByRole('button',{name:'城外势力',exact:true}).click({button:'right'});await folderRow(newGroup.id).locator('.menu-panel').getByRole('button',{name:'新建角色卡',exact:true}).click();
  const draft=page.locator('.canvas-draft');await draft.getByLabel('角色名称',{exact:true}).fill('外城信使');await draft.getByRole('button',{name:'创建',exact:true}).click();await expect(draft).toHaveCount(0);
  let messenger;await expect.poll(async()=>{messenger=(await run('graph.list')).find(n=>n.name==='外城信使');return messenger?.groupId;}).toBe(newGroup.id);

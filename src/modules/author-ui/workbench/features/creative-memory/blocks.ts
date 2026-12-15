@@ -19,13 +19,13 @@ export interface InlineEditSession {
 }
 
 /** Split Markdown into top-level heading sections while ignoring `#` inside fenced code blocks. */
-export function splitMemoryBlocks(source: string): MemoryBlock[] {
+export function splitMemoryBlocks(source: string, startHeadingIndex = 0): MemoryBlock[] {
   if (!source.trim()) return [];
   const lines = source.split('\n');
   const starts: {offset: number; title: string; headingId: string | null}[] = [];
   let inFence = false;
   let offset = 0;
-  let headingIndex = 0;
+  let headingIndex = startHeadingIndex;
   for (const line of lines) {
     const trimmed = line.trimStart();
     if (/^(`{3,}|~{3,})/.test(trimmed)) inFence = !inFence;

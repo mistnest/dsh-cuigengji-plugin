@@ -32,12 +32,12 @@
 
 导入前自动生成 `backups/before-transfer-*/workspace.json`，这个文件本身是可识别的全库备份。内容、运行记录、日志附件使用同一个可恢复事务提交，中断后先恢复，再允许下一次读取或重试。DSH 的聊天、附件和 API 配置由 DSH 管理，不在小说数据包中。
 
-历史和回收站清理确认后直接永久删除，不生成清理备份。需要保留副本时，请先通过「数据与备份」主动导出。此前已保存的备份仍可按现有导入流程恢复。
+历史和回收站清理确认后直接永久删除，不生成清理备份。需要保留副本时，请先通过「设置 → 数据与存储 → 数据管理」主动导出。此前已保存的备份仍可按现有导入流程恢复。
 
 ## 维护边界
 
-`src/modules/workspace/transfer/types.ts` 定义共享契约；`application/transfer/recognize.ts` 识别文件并复用既有解析器，`packages.ts` 负责范围及关联，`copy.ts` 负责新 ID 与引用重映射，`service.ts` 负责锁、预览、备份和事务提交。业务数据仍通过 ProjectStore 保存，不绕过索引直接修改文件。
+`src/modules/workspace/transfer/types.ts` 定义共享契约；`src/modules/workspace/transfer/` 负责识别文件、打包范围、关联与引用重映射，`src/modules/library/archives/transfer-service.ts` 负责锁、预览、备份和事务提交。业务数据仍通过 ProjectStore 保存，不绕过索引直接修改文件。
 
-`client/features/transfer` 集中管理页面、范围选择、文件读取和下载。原作品、设定、预设入口只传递预选范围；旧 `workspace.*`、`novel.import/export` 和酒馆、预设 RPC 保持可用。新增 `transfer.*` 仅用于作者界面，未扩展 Agent 工具或自动上下文。
+`src/modules/author-ui/workbench/features/transfer/` 集中管理页面、范围选择、文件读取和下载。原作品、设定、预设入口只传递预选范围；旧 `workspace.*`、`novel.import/export` 和酒馆、预设 RPC 保持可用。新增 `transfer.*` 仅用于作者界面，未扩展 Agent 工具或自动上下文。
 
 验证：`tests/transfer.test.js` / `transfer-rpc.test.js` 覆盖范围、关联、旧格式、文件校验、恢复与复用、版本冲突、请求重试和事务中断；`npm run test:transfer` 在临时数据目录使用真实页面验证文件上传、下载和布局。

@@ -11,6 +11,8 @@ try{
   const {url}=await new Promise((resolve,reject)=>{let output='',errors='';const timer=setTimeout(()=>reject(Error(errors||'Preview timeout')),25000);host.stderr.on('data',c=>errors+=c);host.once('exit',()=>{clearTimeout(timer);reject(Error(errors));});host.stdout.on('data',c=>{output+=c;const line=output.split('\n').find(l=>l.startsWith('{'));if(line){clearTimeout(timer);resolve(JSON.parse(line));}});});
   const call=async(action,args={})=>{const r=await fetch(new URL('/dispatch',url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,args})});if(!r.ok)throw Error(await r.text());return r.json();};
   const novelId=(await call('novel.list'))[0].id,a=(await call('chapter.list',{novelId}))[0];
+  // The restore scenario selects the original draft by its exact revision.
+  await call('historyPolicy.set',{coalesceMinutes:0,maxVersions:50});
   const original=['第一行：雨夜来信。','她推开门，走进旧港。','第三行未变。','她在桌前犹豫了很久。','第五行未变。',...Array.from({length:90},(_,i)=>`第${i+6}行。${'她将来信放好，点亮窗边的灯。'.repeat(i%3+1)}`)].join('\n');
   await call('chapter.update',{novelId,chapterId:a.id,expectedRevision:a.revision,content:original});
   const revised=original.replace('走进旧港','走进雾中的旧港').replace('她在桌前犹豫了很久。','她的手在桌沿停了一瞬，随即拆开来信。');
@@ -48,6 +50,7 @@ try{
   await expect.poll(async()=>(await call('chapter.get',{novelId,chapterId:a.id,maxChars:200000})).content).toBe(edited+'\n切章前输入');
   await select(a.id);await expect(editor()).toHaveValue(edited+'\n切章前输入');
   expect((await call('chapter.list',{novelId})).map(chapter=>({id:chapter.id,order:chapter.order}))).toEqual(directory);
+  await expect(active().locator('.prose-tools > button')).toHaveText(['自动排版','查找与替换','行号']);
   // Logical line jumps select actual source lines; wrapping only affects gutter height.
   await active().getByRole('button',{name:/^第 \d+ 行$/}).click();
   await page.getByRole('spinbutton',{name:'目标行号'}).fill('80');await page.getByRole('button',{name:'跳转',exact:true}).click();

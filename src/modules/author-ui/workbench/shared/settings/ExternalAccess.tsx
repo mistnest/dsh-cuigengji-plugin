@@ -279,7 +279,7 @@ export function ConnectionsManager({ call }: { call: FeatureCall }) {
                           <input
                             type="checkbox"
                             checked={p.novelIds === null}
-                            disabled={busy || (p.novelIds !== null && books.length === 0)}
+                            disabled={busy || (p.novelIds === null && books.length === 0)}
                             onChange={() =>
                               void mutate('external.update', {
                                 id: p.id,
@@ -400,7 +400,10 @@ export function ConnectionsManager({ call }: { call: FeatureCall }) {
           title={editor.kind === 'create' ? '新建长期连接' : '编辑连接'}
           className="mcp-edit-modal"
           close={() => {
-            if (!busy) setEditor(null);
+            if (!busy) {
+              setEditor(null);
+              setError('');
+            }
           }}
         >
           <form
@@ -444,7 +447,14 @@ export function ConnectionsManager({ call }: { call: FeatureCall }) {
               )}
             </div>
             <footer>
-              <button type="button" disabled={busy} onClick={() => setEditor(null)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEditor(null);
+                  setError('');
+                }}
+              >
                 取消
               </button>
               <button

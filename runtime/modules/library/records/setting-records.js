@@ -50,6 +50,9 @@ class SettingRecords {
     }));
     this.index = index;
   }
+  historySummaries() {
+    return Object.fromEntries(Object.entries(this.index ?? {}).filter(([, entry]) => Array.isArray(entry.versions)).map(([id, entry]) => [id, entry.versions]));
+  }
   async read(novel, id) {
     if (!own(novel.nodes, id) || this.bodies.has(id)) return;
     const entry = this.index[id];

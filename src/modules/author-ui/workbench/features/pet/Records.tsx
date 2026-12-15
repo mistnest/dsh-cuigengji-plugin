@@ -17,7 +17,19 @@ function Metrics({stats}:{stats?:ActivityStats}) {
 function BookTable({rows}:{rows:RecordNovel[]}) {
   return <div className="records-table" role="table" aria-label="作品写作明细"><div className="records-table-head" role="row"><span role="columnheader">作品</span><span role="columnheader">正文净增 / 字</span><span role="columnheader">设定 / 字</span><span role="columnheader">规划 / 次</span><span role="columnheader">聊天 / 字</span></div>{rows.map(n=><div role="row" key={n.novelId}><strong role="cell" title={n.title}>{n.title}{(n.archived||n.removed)&&<small>{n.removed?'已移除':'回收站'}</small>}</strong>{statFields.map(key=><span role="cell" key={key}>{formatActivityCount(key,n.stats[key])}</span>)}</div>)}</div>;
 }
-function DailyChart({bins,selected,onSelect}:{bins:RecordBin[];selected:string|null;onSelect:(date:string)=>void}) {
+function sumActivityStats(list:ActivityStats[]):ActivityStats {
+  const zero=()=>({proseAdded:0,settingAdded:0,planningChanges:0,conversationInput:0,chaptersTouched:0,settingsTouched:0});
+  const total={...zero(),byActor:{human:zero(),agent:zero()}};
+  for(const item of list){
+    for(const key of ['proseAdded','settingAdded','planningChanges','conversationInput','chaptersTouched','settingsTouched'] as const){
+      total[key]+=Number(item[key]||0);
+      if(item.byActor?.human)total.byActor.human[key]+=Number(item.byActor.human[key]||0);
+      if(item.byActor?.agent)total.byActor.agent[key]+=Number(item.byActor.agent[key]||0);
+    }
+  }
+  return total;
+}
+function DailyChart({bins,selected,onSelect}:{bins:RecordBin[];selected:string|null;onSelect:(key:string)=>void}) {
   const negative=bins.some(bin=>bin.prose<0),max=Math.max(10,...bins.flatMap(bin=>[Math.abs(bin.prose),bin.settings,bin.chat]));
   const ceiling=Math.ceil(max/10**Math.floor(Math.log10(max)))*10**Math.floor(Math.log10(max));
   const step=Math.max(1,Math.ceil(bins.length/7));
@@ -25,10 +37,10 @@ function DailyChart({bins,selected,onSelect}:{bins:RecordBin[];selected:string|n
   return <div className="records-chart" aria-label="正文、设定与作者聊天趋势">
     <div className="records-chart-scale" aria-hidden="true"><span>{formatCount(ceiling)}</span><span>{negative?'0':formatCount(Math.round(ceiling/2))}</span><span>{negative?formatNetCount(-ceiling):'0'}</span></div>
     <div className="records-chart-scroll"><div className="records-chart-bars" style={{gridTemplateColumns:`repeat(${Math.max(1,bins.length)},minmax(12px,1fr))`}}>
-      {bins.map((bin,index)=><button type="button" key={bin.key} className={`records-chart-day${selected&&selected>=bin.from&&selected<=bin.to?' is-selected':''}`} aria-pressed={Boolean(selected&&selected>=bin.from&&selected<=bin.to)} aria-label={`${bin.key}：正文净增 ${bin.prose} 字，设定 ${bin.settings} 字，聊天 ${bin.chat} 字`} title={`${bin.key}\n正文净增 ${formatNetCount(bin.prose)} 字 · 设定 ${formatCount(bin.settings)} 字 · 聊天 ${formatCount(bin.chat)} 字`} onClick={()=>onSelect(bin.to)}>
+      {bins.map((bin,index)=>{const isSelected=Boolean(selected&&(selected===bin.key||(selected.length===10&&selected>=bin.from&&selected<=bin.to)));return <button type="button" key={bin.key} className={`records-chart-day${isSelected?' is-selected':''}`} aria-pressed={isSelected} aria-label={`${bin.key}：正文净增 ${bin.prose} 字，设定 ${bin.settings} 字，聊天 ${bin.chat} 字`} title={`${bin.key}\n正文净增 ${formatNetCount(bin.prose)} 字 · 设定 ${formatCount(bin.settings)} 字 · 聊天 ${formatCount(bin.chat)} 字`} onClick={()=>onSelect(bin.key)}>
         <span className="records-bar-pair" aria-hidden="true"><i className="records-bar-prose" style={bar(bin.prose)}/><i className="records-bar-setting" style={bar(bin.settings)}/><i className="records-bar-chat" style={bar(bin.chat)}/></span>
         <span className="records-day-label" aria-hidden="true">{index%step===0||index===bins.length-1?bin.label:''}</span>
-      </button>)}
+      </button>;})}
     </div></div>
   </div>;
 }
@@ -43,9 +55,25 @@ export function WritingRecords({rpc,sessionId,novels,initialNovelId,onClose}:Pro
   if(result&&result.novels.some(row=>!known.some(n=>n.novelId===row.novelId&&n.title===row.title&&n.removed===row.removed&&n.archived===row.archived)))setKnown(previous=>[...previous.filter(n=>!result.novels.some(row=>row.novelId===n.novelId)),...result.novels]);
   const choices=[...novels.map(n=>({novelId:n.id,title:n.title,archived:n.archived,removed:false})),...known.filter(n=>!novels.some(book=>book.id===n.novelId))];
   const bins=useMemo(()=>recordBins(range.from,range.to,result?.daily||[]),[range.from,range.to,result]);
-  const day=selected?result?.daily.find(day=>day.date===selected):null;
-  const detailStats=selected?day?.stats||emptyStats:result?.stats;
-  const rows=selected?day?.novels||[]:result?.novels||[];
+  const selectedIsMonth=Boolean(selected&&selected.length===7);
+  const matchedDays=useMemo(()=>!selected||!result?[]:selectedIsMonth?result.daily.filter(d=>d.date.startsWith(selected+'-')):result.daily.filter(d=>d.date===selected),[selected,selectedIsMonth,result]);
+  const detailStats=useMemo(()=>{
+    if(!selected)return result?.stats;
+    if(!matchedDays.length)return emptyStats;
+    return matchedDays.length===1?matchedDays[0].stats:sumActivityStats(matchedDays.map(d=>d.stats));
+  },[selected,matchedDays,result?.stats]);
+  const rows=useMemo(()=>{
+    if(!selected)return result?.novels||[];
+    if(!matchedDays.length)return [];
+    if(matchedDays.length===1)return matchedDays[0].novels;
+    const byNovel=new Map<string,{meta:RecordNovel;stats:ActivityStats[]}>();
+    for(const entry of matchedDays)for(const n of entry.novels){
+      const slot=byNovel.get(n.novelId)??{meta:n,stats:[]};
+      slot.stats.push(n.stats);byNovel.set(n.novelId,slot);
+    }
+    return [...byNovel.values()].map(({meta,stats})=>({...meta,stats:sumActivityStats(stats)}));
+  },[selected,matchedDays,result?.novels]);
+  const selectedLabel=selected?selectedIsMonth?`${selected}（整月）`:selected:'';
   const chooseMode=(next:typeof mode)=>{setMode(next);setDateError('');if(next!=='custom'){setRange(recordRange(next));setSelected(null);}else setCustom(range);};
   const applyRange=()=>{if(!validDate(custom.from)||!validDate(custom.to)||custom.from>custom.to){setDateError('开始日期不能晚于结束日期，请检查后重试。');return;}setRange(custom);setSelected(null);setDateError('');};
   return <><style>{recordsStyles+usageStyles}</style><Modal title="写作记录" close={onClose} className="writing-records-modal">
@@ -61,11 +89,11 @@ export function WritingRecords({rpc,sessionId,novels,initialNovelId,onClose}:Pro
         <DailyChart bins={bins} selected={selected} onSelect={setSelected}/>
         <div className="records-trend-foot"><small>{loading?'正在读取…':result?.activeDays?`这段时间写作了 ${result.activeDays} 天`:'这段时间还没有写作记录'}</small>{selected&&<button onClick={()=>setSelected(null)}>查看区间汇总</button>}</div>
       </section>
-      <section className="records-books"><header><h4>{selected?`${selected} · 作品明细`:'区间作品明细'}</h4><label className="records-date-picker"><span>查看日期</span><select aria-label="查看日期" value={selected||''} onChange={event=>setSelected(event.target.value||null)}><option value="">整个区间</option>{selected&&!result?.daily.some(day=>day.date===selected)&&<option value={selected}>{selected}</option>}{result?.daily.map(day=><option key={day.date} value={day.date}>{day.date}</option>)}</select></label></header>
+      <section className="records-books"><header><h4>{selected?`${selectedLabel} · 作品明细`:'区间作品明细'}</h4><label className="records-date-picker"><span>查看日期</span><select aria-label="查看日期" value={selected||''} onChange={event=>setSelected(event.target.value||null)}><option value="">整个区间</option>{selected&&!result?.daily.some(day=>day.date===selected)&&<option value={selected}>{selectedLabel}</option>}{result?.daily.map(day=><option key={day.date} value={day.date}>{day.date}</option>)}</select></label></header>
         <BookTable rows={rows}/>
-        {!rows.length&&<p className="records-empty">{loading?'正在读取写作记录…':selected?'这一天还没有记录。':'这段时间还没有记录，从下一句话开始。'}</p>}
+        {!rows.length&&<p className="records-empty">{loading?'正在读取写作记录…':selected?(selectedIsMonth?'这个月还没有记录。':'这一天还没有记录。'):'这段时间还没有记录，从下一句话开始。'}</p>}
       </section>
-      <details className="records-contributions"><summary>作者与 AI 的贡献 <small>{selected||'整个区间'}</small></summary><div className="records-table" role="table" aria-label="作者与 AI 的贡献"><div className="records-table-head" role="row"><span role="columnheader">贡献者</span><span role="columnheader">正文净增 / 字</span><span role="columnheader">设定 / 字</span><span role="columnheader">规划 / 次</span><span role="columnheader">聊天 / 字</span></div>{([['human','作者'],['agent','AI']] as const).map(([key,label])=><div role="row" key={key}><strong role="cell">{label}</strong>{statFields.map(field=><span role="cell" key={field}>{detailStats?formatActivityCount(field,detailStats.byActor?.[key]?.[field]):'—'}</span>)}</div>)}</div></details>
+      <details className="records-contributions"><summary>作者与 AI 的贡献 <small>{selectedLabel||'整个区间'}</small></summary><div className="records-table" role="table" aria-label="作者与 AI 的贡献"><div className="records-table-head" role="row"><span role="columnheader">贡献者</span><span role="columnheader">正文净增 / 字</span><span role="columnheader">设定 / 字</span><span role="columnheader">规划 / 次</span><span role="columnheader">聊天 / 字</span></div>{([['human','作者'],['agent','AI']] as const).map(([key,label])=><div role="row" key={key}><strong role="cell">{label}</strong>{statFields.map(field=><span role="cell" key={field}>{detailStats?formatActivityCount(field,detailStats.byActor?.[key]?.[field]):'—'}</span>)}</div>)}</div></details>
     </div>}
   </Modal></>;
 }

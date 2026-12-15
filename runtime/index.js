@@ -8,6 +8,7 @@ import { registerSkills } from "./modules/access/guidance/skills.js";
 import { registerTools } from "./modules/access/dsh/tools.js";
 import { registerPrompt } from "./modules/access/guidance/prompt.js";
 import { readGuidance } from "./modules/access/guidance/read.js";
+import { readTraces } from "./modules/library/records/read-traces.js";
 import { createSessionPolicy } from "./modules/access/dsh/session-policy.js";
 import { registerRpcRoute } from "./modules/access/rpc/route.js";
 import { LibraryService } from "./composition/library-runtime.js";
@@ -57,7 +58,17 @@ async function apply(ctx, config = {}) {
     return sessionPolicy.dispatch(action, args, actor);
   });
   const guidanceDispatch = (action, args, actor) => libraries.use(async () => {
-    return action === "guidance.read" ? readGuidance({ store: { dispatch: sessionPolicy.dispatch }, actor, resolveBinding: sessionPolicy.resolveBinding, section: args?.section, novelId: args?.novelId }) : sessionPolicy.dispatch(action, args, actor);
+    if (action !== "guidance.read") return sessionPolicy.dispatch(action, args, actor);
+    const roundKey = sessionPolicy.readRoundKey(actor.sessionId);
+    const result = await readGuidance({
+      store: { dispatch: sessionPolicy.dispatch },
+      actor,
+      resolveBinding: sessionPolicy.resolveBinding,
+      section: args?.section,
+      novelId: args?.novelId
+    });
+    if (actor.kind === "agent") readTraces(store.root).record(action, result.novelId ?? void 0, "DSH \u5BF9\u8BDD", actor.sessionId, result, void 0, roundKey);
+    return result;
   });
   const memory = new MemoryBridge(store, { dispatch: guidanceDispatch, resolveNovel: (...args) => libraries.use(() => sessionPolicy.resolveNovel(...args)), resolveBinding: (...args) => libraries.use(() => sessionPolicy.resolveBinding(...args)) });
   const workData = libraries.proxy("workData");

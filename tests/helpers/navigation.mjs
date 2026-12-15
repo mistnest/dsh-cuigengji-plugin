@@ -15,7 +15,7 @@ export async function openAuthorPage(page, name) {
   if (name === '作品首页') return;
   if (name === '导入 / 导出') {
     await page.getByRole('button', {name:'设置',exact:true}).click();
-    await selectSettingsCategory(page,'数据与备份');
+    await selectSettingsCategory(page,'数据与存储');
     await page.getByRole('button', {name:'数据管理',exact:false}).click();
     await page.getByRole('group',{name:'导入导出切换'}).getByRole('button',{name:'导入',exact:true}).click();
     return;

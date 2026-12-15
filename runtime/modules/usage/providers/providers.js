@@ -10,7 +10,9 @@ function field(data, path) {
 }
 const finite = (value) => value !== null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : void 0;
 function endpoint(value, base, key) {
-  const url = new URL(value.replaceAll("{base}", base.replace(/\/$/, "")).replaceAll("{key}", encodeURIComponent(key)));
+  let normalizedBase = base.replace(/\/+$/, "");
+  if (value.includes("{base}/v1/") && /\/v1$/i.test(normalizedBase)) normalizedBase = normalizedBase.slice(0, -3);
+  const url = new URL(value.replaceAll("{base}", normalizedBase).replaceAll("{key}", encodeURIComponent(key)));
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) usageError("\u63A5\u53E3\u5FC5\u987B\u662F HTTP(S) \u5730\u5740\uFF0C\u4E0D\u80FD\u5E26\u8D26\u53F7\u5BC6\u7801");
   return url;
 }
@@ -72,7 +74,9 @@ class ProviderReader {
     if (probe) {
       const url = tpl.probeUrl || source.quota?.url || tpl.quota?.url || source.balance?.url || tpl.balance?.url;
       if (!url) usageError("\u6B64\u6765\u6E90\u6CA1\u6709\u8FDE\u901A\u6027\u63A5\u53E3");
-      await this.request({ url, auth: source.balance?.auth ?? tpl.balance?.auth ?? "Bearer {key}" }, source, key || "");
+      const usesQuota = Boolean((source.quota?.url || tpl.quota?.url) && (!tpl.probeUrl || tpl.probeUrl === tpl.quota?.url || tpl.probeUrl === source.quota?.url));
+      const auth = usesQuota ? source.quota?.auth ?? tpl.quota?.auth ?? source.balance?.auth ?? tpl.balance?.auth ?? "Bearer {key}" : source.balance?.auth ?? tpl.balance?.auth ?? source.quota?.auth ?? tpl.quota?.auth ?? "Bearer {key}";
+      await this.request({ url, auth }, source, key || "");
       return { ok: true, at: Date.now() };
     }
     const scope = createHash("sha256").update(source.id + ":" + String(key || "local")).digest("hex");

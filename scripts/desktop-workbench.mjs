@@ -6,13 +6,13 @@ export async function desktopLauncher(page) {
   await expect(launcher).toBeVisible({timeout:30000});
   await expect(launcher.locator('img.cg-launcher-icon')).toHaveJSProperty('naturalWidth',192);
   const next=page.getByRole('button',{name:/^(继续|Continue)$/});
-  await next.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-  if(await next.isVisible())await next.click();
+  await next.waitFor({state:'visible',timeout:5000}).catch(()=>{});
+  if(await next.isVisible().catch(()=>false)&&await next.isEnabled().catch(()=>false))await next.click({timeout:3000}).catch(()=>{});
   const onboarding=page.getByText(/^(开始使用|Get started)$/i);
   await onboarding.waitFor({state:'visible',timeout:2500}).catch(()=>{});
-  if(await onboarding.isVisible())await page.getByRole('button',{name:/^(关闭|Close)$/}).last().click();
+  if(await onboarding.isVisible().catch(()=>false))await page.getByRole('button',{name:/^(关闭|Close)$/}).last().click({timeout:3000}).catch(()=>{});
   const later=page.getByRole('button',{name:/^(稍后配置|Configure later|Set up later)$/i});
-  if(await later.isVisible())await later.click();
+  if(await later.isVisible().catch(()=>false))await later.click({timeout:3000}).catch(()=>{});
   return launcher;
 }
 

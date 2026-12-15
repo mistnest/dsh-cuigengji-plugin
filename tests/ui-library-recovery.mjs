@@ -37,7 +37,7 @@ try{
   await rm(index);const before=await hashes(dataDirectory);
   browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1280,height:950}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));await page.goto(info.url);
-  await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与备份');
+  await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与存储');
   const directory=page.getByRole('region',{name:'作品库目录管理',exact:true});
   await expect(directory.getByLabel('作品库目录',{exact:true})).toHaveText(dataDirectory);
   await expect(directory.getByRole('alert')).toContainText('作品索引缺失');
@@ -49,9 +49,10 @@ try{
   await expect(directory.getByRole('alert')).toHaveCount(0);
   assert.equal(await readFile(index,'utf8'),originalIndex);
   await rm(index);
+  const beforeSwitch=await hashes(dataDirectory);
   await page.reload();
   await page.getByRole('button',{name:'设置',exact:true}).click();
-  await selectSettingsCategory(page,'数据与备份');
+  await selectSettingsCategory(page,'数据与存储');
   await directory.getByRole('button',{name:/^新建空作品库/}).click();
   await directory.getByLabel('目标作品库目录',{exact:true}).fill(destination);
   await directory.getByRole('button',{name:'检查目标目录',exact:true}).click();
@@ -61,7 +62,7 @@ try{
   const response=await changed;assert.equal(response.status(),200);assert.equal((await response.json()).dataRoot,destination);
   await expect(directory).toHaveCount(0);
   await expect(page.getByRole('button',{name:'＋ 新建作品',exact:true})).toBeVisible();
-  assert.deepEqual(await hashes(dataDirectory),before,'switching keeps every surviving source file unchanged');
+  assert.deepEqual(await hashes(dataDirectory),beforeSwitch,'switching keeps every surviving source file unchanged');
   await assert.rejects(stat(index),{code:'ENOENT'});
   const created=JSON.parse(await readFile(join(destination,'library.json'),'utf8'));assert.deepEqual(created.novels,{});
   assert.deepEqual(errors,[]);

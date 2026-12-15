@@ -10,6 +10,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {LibraryService} from '../src/composition/library-runtime.ts';
 import {createExternalAccess} from '../src/composition/external-reader.ts';
+import {readTraces} from '../src/modules/library/records/read-traces.ts';
 import {QueryService} from '../src/modules/workspace/queries/service.ts';
 import {Store} from '../src/composition/store.ts';
 import {READER_MODULES,QUERY_CAPABILITIES} from '../src/modules/workspace/queries/catalog.ts';
@@ -19,9 +20,12 @@ import {apply} from '../src/index.ts';
 
 const actor={kind:'human',sessionId:'main-author'};
 const connectorPath=resolve(process.env.CUIGENGJI_TEST_CONNECTOR||'src/modules/access/mcp/external-server.ts');
-async function bytes(root){const result={};async function visit(dir){for(const entry of await readdir(join(root,dir),{withFileTypes:true})){if(entry.name==='.lock')continue;const path=dir?dir+'/'+entry.name:entry.name;if(entry.isDirectory())await visit(path);else if(entry.isFile())result[path]=createHash('sha256').update(await readFile(join(root,path))).digest('hex');}}await visit('');return result;}
+async function bytes(root){const result={};async function visit(dir){for(const entry of await readdir(join(root,dir),{withFileTypes:true})){if(entry.name==='.lock'||dir==='runtime'&&(entry.name==='read-traces.json'||entry.name.startsWith('read-traces.json.tmp-')))continue;const path=dir?dir+'/'+entry.name:entry.name;if(entry.isDirectory())await visit(path);else if(entry.isFile())result[path]=createHash('sha256').update(await readFile(join(root,path))).digest('hex');}}await visit('');return result;}
 async function fixture(t){
-  const root=await mkdtemp(join(tmpdir(),'cg-reader-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const root=await mkdtemp(join(tmpdir(),'cg-reader-'));t.after(async()=>{
+    await readTraces(join(root,'books')).flush();
+    await rm(root,{recursive:true,force:true});
+  });
   const libraries=new LibraryService(join(root,'books'),{persist:async()=>{}});await libraries.current.maintenance.ensureReady();
   const store=libraries.current.store,novel=await store.dispatch('novel.create',{title:'合成作品·雾城来信'},actor),other=await store.dispatch('novel.create',{title:'另一部合成作品'},actor);
   const run=(action,args={})=>store.dispatch(action,{novelId:novel.id,...args},actor);
@@ -97,6 +101,10 @@ test('standard stdio MCP allows autonomous lookup and records actual reads; dire
   }
   assert.deepEqual(await bytes(f.store.root),before);
   const records=await f.external.records({id:f.profile.id,limit:100});assert(records.items.some(row=>row.action==='chapter.get'&&row.ok&&row.revision===2&&row.returnedChars===chapter.content.length));assert(records.items.some(row=>row.action==='chapter.delete'&&!row.ok));assert(records.items.every(row=>row.actor==='external-agent'));
+  const trace=await f.run('context.readTrace');
+  assert.match(trace.rounds[0].source,/外部 MCP · 合成写手/);
+  assert.ok(trace.rounds[0].items.some(item=>item.entityId===f.chapter.id&&item.chars===chapter.content.length&&!item.truncated));
+  assert.ok(trace.rounds[0].items.some(item=>item.entityId===f.friend.id&&item.title===f.friend.name));
   const audit=records.items.find(row=>row.action==='context.readMany'&&row.resources?.length===requested.length);
   assert.deepEqual(audit.resources.map(item=>item.id),requested.map(item=>item.id));
   assert(!JSON.stringify(audit).includes(f.friend.content));

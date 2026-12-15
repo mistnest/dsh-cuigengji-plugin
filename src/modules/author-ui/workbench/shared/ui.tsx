@@ -1,6 +1,6 @@
 import React from 'react';
-export function ResourceState({ resource, children }: {resource: {loading: boolean; value: unknown; error?: string; retry(): void}; children?: React.ReactNode}) {
-  if (resource.loading && resource.value === null) return <p className="empty empty-loading" role="status">正在读取…</p>;
+export function ResourceState({ resource, loadingText = '正在读取…', children }: {resource: {loading: boolean; value: unknown; error?: string; retry(): void}; loadingText?: string; children?: React.ReactNode}) {
+  if (resource.loading && resource.value === null) return <p className="empty empty-loading" role="status">{loadingText}</p>;
   return <>{resource.error&&<div className="notice error" role="alert">{resource.error}<button onClick={resource.retry}>重试</button></div>}{children}</>;
 }
 export function SaveBar({ dirty, busy, error, invalid, onSave, children, label = '保存修改' }: {dirty: boolean; busy?: boolean; error?: string; invalid?: string | boolean; onSave(): void; children?: React.ReactNode; label?: string}) {

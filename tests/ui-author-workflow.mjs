@@ -17,7 +17,7 @@ try{
  page.on('pageerror',e=>errors.push(e.message));
  let hold=false,held=false,release,lost=false;
  await page.route('**/dispatch',async route=>{const {action,args}=route.request().postDataJSON();if(action==='chapter.update'&&hold){hold=false;held=true;await new Promise(resolve=>release=resolve);held=false;}if(action==='planning.apply'&&args.reason==='新建规划'&&lost){lost=false;await call(action,args);await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'模拟已保存但响应丢失'})});return;}await route.continue();});
- await page.goto(url);await page.locator('.chapter-open').first().click();
+ await page.goto(url);await page.locator('.chapter-open').filter({hasText:first.title}).click();
  const manuscript=page.getByRole('textbox',{name:'正文',exact:true}),title=()=>page.getByRole('button',{name:'修改章节标题',exact:true});
  await expect(manuscript).toHaveValue(prose);await page.locator('.editor-scroll').evaluate(el=>el.scrollTop=400);
  await title().click();await page.getByRole('textbox',{name:'修改章节标题',exact:true}).fill('第一章 雨夜来客');await page.keyboard.press('Enter');
@@ -42,7 +42,7 @@ try{
  await page.screenshot({path:join(shots,'02-recycle.png')});await page.getByRole('button',{name:'恢复 第一章 雨夜来客',exact:true}).click();await page.getByRole('button',{name:'返回章节目录',exact:true}).click();
  await page.getByRole('button',{name:'规划',exact:true}).click();
  const canvas=page.locator('.planning-canvas-scroll');
- const context=async(dx=120,dy=100)=>{const box=await canvas.boundingBox();await page.mouse.click(box.x+dx,box.y+dy,{button:'right'});};
+ const context=async(dx=340,dy=120)=>{const box=await canvas.boundingBox();await page.mouse.click(box.x+dx,box.y+dy,{button:'right'});};
  await context();await page.getByRole('menuitem',{name:'新建情节',exact:true}).click();
  await expect(page.locator('.creation')).toHaveCount(0);await expect(page.getByRole('textbox',{name:'情节标题',exact:true})).toBeFocused();
  await page.getByRole('textbox',{name:'情节标题',exact:true}).fill('雨夜潜入');await page.getByRole('textbox',{name:'情节摘要',exact:true}).fill('主角从河岸潜入，寻找失踪者留下的线索。');
@@ -62,7 +62,7 @@ try{
  await page.getByRole('button',{name:'雨夜潜入',exact:true}).dblclick();await expect(page.locator('.workspace-detail')).toBeVisible();await expect(canvas).toBeVisible();
  // Canvas remains interactive next to a scrolling document inspector.
  const before=await page.locator('.planning-canvas').evaluate(el=>getComputedStyle(el).transform);
- const box=await canvas.boundingBox();await page.mouse.move(box.x+30,box.y+box.height-70);await page.mouse.down({button:'right'});await page.mouse.move(box.x+75,box.y+box.height-40,{steps:6});await page.mouse.up({button:'right'});
+ const box=await canvas.boundingBox();await page.mouse.move(box.x+340,box.y+box.height-70);await page.mouse.down({button:'right'});await page.mouse.move(box.x+385,box.y+box.height-40,{steps:6});await page.mouse.up({button:'right'});
  expect(await page.locator('.planning-canvas').evaluate(el=>getComputedStyle(el).transform)).not.toBe(before);
  await page.screenshot({path:join(shots,'04-canvas-inspector.png')});
  // Saving the inspector must update the canvas revision before the next move.

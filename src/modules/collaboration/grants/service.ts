@@ -4,6 +4,7 @@ import {join,resolve} from 'node:path';
 import {AtomicStore} from '../../../platform/files/atomic-store.ts';
 import {parseJsonFile} from '../../../platform/files/json-file.ts';
 import {QUERY_CAPABILITIES,READER_MODULES,queryAllowed,type ReaderModule} from '../../workspace/queries/catalog.ts';
+import {readTraces} from '../../library/records/read-traces.ts';
 import type {QueryReader} from '../../workspace/queries/guidance.ts';
 import {errorInfo} from '../../../platform/errors.ts';
 import type {CollaborationLibraries} from '../workspace-access.ts';
@@ -219,6 +220,8 @@ export class ExternalAccess {
       await this.log(profile,reader?.id,action,args,undefined,failure,started);
       throw failure;
     }
+    readTraces(profile.libraryRoot).record(action, result?.novelId || args.novelId,
+      '外部 MCP · ' + profile.name, reader!.id, result);
     return result;
   }
   private async write(profile:Profile,body:Record<string,unknown>){

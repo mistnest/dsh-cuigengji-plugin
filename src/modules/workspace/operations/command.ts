@@ -23,6 +23,8 @@ export function validateWorkspaceOperation(action:string,args:Row,actor:Row) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('INVALID_INPUT', '参数必须是对象');
   if (action === 'chapter.replace' && actor.kind !== 'human')
     fail('HUMAN_REQUIRED', '批量替换由作者在查找面板确认');
+  if ((action.endsWith('.version.pin') || action === 'historyPolicy.set' || action === 'context.readTrace') && actor.kind !== 'human')
+    fail('HUMAN_REQUIRED', '此操作由作者执行');
   if (action.startsWith('cleanup.') && actor.kind !== 'human')
     fail('HUMAN_REQUIRED', '永久清理由作者在面板确认');
   if (novelLifecycleActions.includes(action) && actor.kind !== 'human')

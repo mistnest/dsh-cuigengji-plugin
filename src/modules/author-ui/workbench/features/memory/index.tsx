@@ -17,7 +17,8 @@ import {DirectoryOrderNotice} from '../../shared/DirectoryEntries.tsx';
 import {searchDirectory} from '../../../../workspace/cards/directory/search.ts';
 import {CardImagesProvider} from '../../shared/CardImages.tsx';
 
-interface Props extends FeatureServices {novelTitle?:string;onTransfer:(shortcut:TransferShortcut)=>void}
+import type {ReferenceTarget} from '../../shell/useWorkbenchNavigation.ts';
+interface Props extends FeatureServices {referenceTarget?:ReferenceTarget|null;novelTitle?:string;onTransfer:(shortcut:TransferShortcut)=>void;onChapter?:(id:string)=>void}
 export function Memory(props:Props) {
   return <CardImagesProvider key={props.novelId} {...props} kind="memory"><MemoryWorkspace {...props}/></CardImagesProvider>;
 }
@@ -25,6 +26,14 @@ function MemoryWorkspace(props:Props) {
   const {call,novelId,run,busy:working,onTransfer}=props;
   const settings=useSettingsWorkspace(props);
   const {batch,creating,setCreating,node,edge,setEdge,query,setQuery,checked,setChecked,error,canvas,trail,resource,edges,groups,canvasGroups,folderId,pageReady,open,create,saved,allNodes,related,visible,close}=settings;
+  const openedReference=React.useRef<string>();
+  useEffect(()=>{
+    const target=props.referenceTarget;
+    if(target&&openedReference.current!==target.token&&allNodes.some(node=>node.id===target.id)){
+      openedReference.current=target.token;
+      settings.openDirectory(target.id);
+    }
+  },[props.referenceTarget?.token,allNodes]);
   const scope=`${novelId}:settings:folder:${folderId||'root'}`;
   const folderActions=useTreeGroupActions({prefix:'graph',novelId,pageId:null,call,run,refresh:resource.reload,reveal:()=>setQuery('')});
   const [collapseKey,setCollapseKey]=useState(0);
@@ -61,9 +70,9 @@ function MemoryWorkspace(props:Props) {
     onFolder={()=>settings.createFolder(checked)} onDuplicate={()=>settings.duplicateNodes(checked)} onDelete={()=>settings.removeNodes(checked)}/>:<>
     <button className="module-select" aria-label="多选" disabled={busy} onClick={settings.beginBatch}>多选</button>
     <details className="menu"><summary className="primary">＋ 设定</summary><div className="menu-panel"><button disabled={busy} onClick={()=>create('character_card')}>新建角色卡</button><button disabled={busy} onClick={()=>create('world_entry')}>新建世界书</button></div></details>
-    <details className="menu"><summary aria-label="设定更多操作">···</summary><div className="menu-panel"><button disabled={busy} onClick={()=>onTransfer({mode:'import',selection:{kind:'memory',novelId}})}>导入设定</button><button disabled={busy} onClick={()=>onTransfer({mode:'export',selection:{kind:'memory',novelId,...(folderId?{groupIds:[folderId]}:{})}})}>导出当前文件夹</button></div></details>
+    <details className="menu"><summary aria-label="设定更多操作">···</summary><div className="menu-panel"><button disabled={busy} onClick={()=>onTransfer({mode:'import',selection:{kind:'memory',novelId}})}>导入设定</button><button disabled={busy} onClick={()=>onTransfer({mode:'export',selection:{kind:'memory',novelId,...(folderId?{groupIds:[folderId]}:{})}})}>{folderId?'导出当前文件夹':'导出全部设定'}</button></div></details>
   </>}</>;
-  const detail=node&&<DetailPage key={node.id} className="memory-detail" backLabel={trail.previous?'‹ 返回上一条':'‹ 返回设定'} onBack={close}><NodeEditor {...{call,novelId,run,busy,saved,groups,onTransfer}} referenceName={(id:string)=>allNodes.find(n=>n.id===id)?.name||''} initial={node} latest={allNodes.find(n=>n.id===node.id)}>
+  const detail=node&&<DetailPage key={node.id} className="memory-detail" backLabel={trail.previous?'‹ 返回上一条':'‹ 返回设定'} onBack={close}><NodeEditor {...{call,novelId,run,busy,saved,groups,onTransfer,onChapter:props.onChapter}} referenceName={(id:string)=>allNodes.find(n=>n.id===id)?.name||''} initial={node} latest={allNodes.find(n=>n.id===node.id)}>
     <section className="detail-rel-section" aria-label="相关设定">
       <header className="detail-rel-head">
         <h3>相关设定 <small>{related.length}</small></h3>

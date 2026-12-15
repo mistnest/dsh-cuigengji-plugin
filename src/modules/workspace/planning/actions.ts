@@ -3,9 +3,19 @@ import type { Row } from '../operations/record-reader.ts';
 import { ensurePlanning, planningAction } from './rules/index.ts';
 import { layoutPlanning } from '../cards/layout.ts';
 import { authorizeDirectoryMove, moveDirectory } from '../cards/directory-move.ts';
+import {defaultHistoryPolicy} from '../cleanup/policy.ts';
+import {prunePlanningHistory} from './rules/retention.ts';
 import { clone, fail, touch } from '../operations/records.ts';
 
-export function runPlanningAction(n: Novel, action: string, a: Row, actor: Row) {
+export function runPlanningAction(n: Novel, action: string, a: Row, actor: Row, policy = defaultHistoryPolicy) {
+  const previous = n.planning?.sequence;
+  const retain = () => {
+    const board = n.planning;
+    if (!board || !policy.maxVersions || board.transactions.length < policy.maxVersions) return;
+    const changed = board.transactions.filter(transaction => transaction.sequence > (previous ?? 0))
+      .flatMap(transaction => transaction.changes);
+    if (changed.length) prunePlanningHistory(n, board, changed, policy.maxVersions);
+  };
   if (action === 'planning.directory.move') {
     authorizeDirectoryMove(actor);
     const board = ensurePlanning(n);
@@ -13,7 +23,7 @@ export function runPlanningAction(n: Novel, action: string, a: Row, actor: Row) 
     if (pageId && (!board.pages?.[pageId] || board.pages[pageId].deleted)) {
       fail('NOT_FOUND', '规划页面不存在');
     }
-    return moveDirectory(
+    const result = moveDirectory(
       n,
       'planning',
       {
@@ -33,12 +43,16 @@ export function runPlanningAction(n: Novel, action: string, a: Row, actor: Row) 
       },
       a,
     );
+    retain();
+    return result;
   }
   if (action === 'planning.layout.get') return layoutPlanning(n, a, actor, true);
-  const previous = n.planning?.sequence;
   if (action === 'planning.layout') {
     return layoutPlanning(n, a, actor).then((result) => {
-      if (previous !== n.planning?.sequence) touch(n);
+      if (previous !== n.planning?.sequence) {
+        retain();
+        touch(n);
+      }
       return result;
     });
   }
@@ -62,6 +76,9 @@ export function runPlanningAction(n: Novel, action: string, a: Row, actor: Row) 
       if (gallery) n.cardImages!['planning:' + targetId] = clone(gallery);
     }
   }
-  if (previous !== n.planning?.sequence) touch(n);
+  if (previous !== n.planning?.sequence) {
+    if ((result as Row)?.transactionId) retain();
+    touch(n);
+  }
   return result;
 }

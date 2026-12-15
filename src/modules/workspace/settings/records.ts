@@ -1,5 +1,6 @@
 import type { Novel, MemoryFields, MemoryVersion } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
+import {defaultHistoryPolicy, saveVersion} from '../cleanup/policy.ts';
 import { memoryVersionFields } from './rules/history.ts';
 import { staleMemoryEntities } from './rules/invalidation.ts';
 import { clone, fail, get, hash, now, own, source, text, touch } from '../operations/records.ts';
@@ -33,22 +34,22 @@ export function ensureMemoryVersions(
   )
     node.versions = [memoryVersion(node, actor, reason)];
 }
-export function appendMemoryVersion(node: Row, actor: Row, reason?: string) {
+export function appendMemoryVersion(node: Row, actor: Row, reason?: string, policy = defaultHistoryPolicy) {
   ensureMemoryVersions(node, actor, reason);
   if (node.versions.at(-1)?.revision !== node.revision)
-    node.versions.push(memoryVersion(node, actor, reason));
+    node.versions = saveVersion<MemoryVersion>(node.versions, memoryVersion(node, actor, reason), policy);
 }
 export function memoryResult<T extends Row>(node: T) {
   const { versions, ...result } = node;
   return result;
 }
-export function markSettingsStale(novel: Pick<Novel, 'nodes' | 'edges'>, chapterId: string, actor: Row) {
+export function markSettingsStale(novel: Pick<Novel, 'nodes' | 'edges'>, chapterId: string, actor: Row, policy = defaultHistoryPolicy) {
   for (const entity of staleMemoryEntities(novel, chapterId)) {
     const setting = own(novel.nodes, entity.id);
     if (setting) ensureMemoryVersions(entity, actor);
     entity.status = 'stale';
     touch(entity);
-    if (setting) appendMemoryVersion(entity, actor, '来源正文或依赖已变化，设定待核对');
+    if (setting) appendMemoryVersion(entity, actor, '来源正文或依赖已变化，设定待核对', policy);
   }
 }
 function sources(novel: Novel, values: unknown = []) {

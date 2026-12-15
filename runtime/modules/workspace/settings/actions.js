@@ -20,9 +20,10 @@ import {
   nodePosition,
   settingKinds
 } from "./records.js";
+import { defaultHistoryPolicy, humanEditMetadata, milestoneRequested, pinVersion, saveVersion } from "../cleanup/policy.js";
 import { updateCards } from "./batch.js";
-function settingsAction(n, action, a, actor) {
-  if (action === "graph.updateMany") return updateCards(n, a, (draft, edit) => settingsAction(draft, "graph.update", edit, actor));
+function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batch = false) {
+  if (action === "graph.updateMany") return updateCards(n, a, (draft, edit) => settingsAction(draft, "graph.update", edit, actor, policy, true));
   if (action === "graph.directory.move") {
     authorizeDirectoryMove(actor);
     memoryPageId(n, a.pageId ?? null);
@@ -39,7 +40,8 @@ function settingsAction(n, action, a, actor) {
             groupId: groupId2,
             members: [{ id: node.id, expectedRevision: node.revision }]
           },
-          actor
+          actor,
+          policy
         )
       },
       a
@@ -50,7 +52,7 @@ function settingsAction(n, action, a, actor) {
     const result = organizeMemoryWorkspace(n);
     for (const node of Object.values(n.nodes))
       if (node.revision !== revisions.get(node.id))
-        appendMemoryVersion(node, actor, "\u5C06\u65E7\u8BBE\u5B9A\u753B\u5E03\u6536\u8FDB\u6587\u4EF6\u5939\uFF0C\u6B63\u6587\u4E0E\u5173\u7CFB\u4FDD\u6301\u4E0D\u53D8");
+        appendMemoryVersion(node, actor, "\u5C06\u65E7\u8BBE\u5B9A\u753B\u5E03\u6536\u8FDB\u6587\u4EF6\u5939\uFF0C\u6B63\u6587\u4E0E\u5173\u7CFB\u4FDD\u6301\u4E0D\u53D8", policy);
     return result;
   }
   if (action === "graph.pages" || action.startsWith("graph.page.")) return memoryPageAction(n, action, a);
@@ -64,7 +66,8 @@ function settingsAction(n, action, a, actor) {
           appendMemoryVersion(
             node,
             actor,
-            action === "graph.move" ? "\u8C03\u6574\u8BBE\u5B9A\u5F52\u5C5E" : action === "graph.group.create" ? "\u6536\u7EB3\u5230\u6587\u4EF6\u5939" : "\u5220\u9664\u8BBE\u5B9A\u5206\u7EC4"
+            action === "graph.move" ? "\u8C03\u6574\u8BBE\u5B9A\u5F52\u5C5E" : action === "graph.group.create" ? "\u6536\u7EB3\u5230\u6587\u4EF6\u5939" : "\u5220\u9664\u8BBE\u5B9A\u5206\u7EC4",
+            policy
           );
     }
     return result;
@@ -91,6 +94,11 @@ function settingsAction(n, action, a, actor) {
     }
     return result;
   }
+  if (action === "graph.version.pin") {
+    const node = get(n.nodes, a.nodeId, "\u8282\u70B9");
+    ensureMemoryVersions(node, actor);
+    return pinVersion(node.versions, a, actor);
+  }
   if (action === "graph.history") {
     if (a.revision !== void 0 && (!Number.isSafeInteger(a.revision) || a.revision < 1))
       fail("INVALID_INPUT", "revision \u5FC5\u987B\u662F\u6709\u6548\u7684\u5386\u53F2\u7248\u672C\u53F7");
@@ -103,7 +111,7 @@ function settingsAction(n, action, a, actor) {
     return memoryHistory(node.versions, a);
   }
   if (["graph.layout.get", "graph.layout", "graph.arrange"].includes(action)) {
-    return settingLayout(n, action, a, actor);
+    return settingLayout(n, action, a, actor, policy);
   }
   if (action === "graph.continue") {
     const source = get(n.nodes, a.nodeId, "\u8282\u70B9");
@@ -152,6 +160,7 @@ function settingsAction(n, action, a, actor) {
     const v = get(n.nodes, a.nodeId, "\u8282\u70B9");
     cas(v, a);
     if (action !== "graph.restore") validateMemoryMutation(action, a);
+    const milestone = action === "graph.update" && milestoneRequested(a, actor);
     const previous = clone(v), previousRevision = v.revision, deletedEdgeIds = [];
     if (action === "graph.delete") {
       if (a.confirm !== true) fail("CONFIRM_REQUIRED", "\u5220\u9664\u9700\u8981 confirm:true");
@@ -208,18 +217,19 @@ function settingsAction(n, action, a, actor) {
       checkMemorySources(n, v);
     }
     const changedFields = memoryChangedFields(previous, v);
-    const changed = action === "graph.restore" || changedFields.length > 0 || deletedEdgeIds.length > 0;
+    const changed = milestone || action === "graph.restore" || changedFields.length > 0 || deletedEdgeIds.length > 0;
     if (changed) {
       ensureMemoryVersions(previous, actor);
       v.versions = previous.versions;
       touch(v);
-      v.versions.push(
-        memoryVersion(
+      v.versions = saveVersion(previous.versions, {
+        ...memoryVersion(
           v,
           actor,
           a.reason || (action === "graph.restore" ? `\u6062\u590D\u8BBE\u5B9A v${a.targetRevision}` : action === "graph.delete" ? "\u5220\u9664\u8BBE\u5B9A" : "\u66F4\u65B0\u8BBE\u5B9A")
-        )
-      );
+        ),
+        ...milestone ? { milestone: true } : !batch && action === "graph.update" ? humanEditMetadata(actor) : {}
+      }, policy);
       touch(n);
     }
     return {
@@ -283,7 +293,8 @@ function settingsAction(n, action, a, actor) {
           confirm: true,
           reason: a.reason
         },
-        actor
+        actor,
+        policy
       )
     );
   }

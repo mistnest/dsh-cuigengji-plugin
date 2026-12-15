@@ -1,8 +1,17 @@
 import { ensurePlanning, planningAction } from "./rules/index.js";
 import { layoutPlanning } from "../cards/layout.js";
 import { authorizeDirectoryMove, moveDirectory } from "../cards/directory-move.js";
+import { defaultHistoryPolicy } from "../cleanup/policy.js";
+import { prunePlanningHistory } from "./rules/retention.js";
 import { clone, fail, touch } from "../operations/records.js";
-function runPlanningAction(n, action, a, actor) {
+function runPlanningAction(n, action, a, actor, policy = defaultHistoryPolicy) {
+  const previous = n.planning?.sequence;
+  const retain = () => {
+    const board = n.planning;
+    if (!board || !policy.maxVersions || board.transactions.length < policy.maxVersions) return;
+    const changed = board.transactions.filter((transaction) => transaction.sequence > (previous ?? 0)).flatMap((transaction) => transaction.changes);
+    if (changed.length) prunePlanningHistory(n, board, changed, policy.maxVersions);
+  };
   if (action === "planning.directory.move") {
     authorizeDirectoryMove(actor);
     const board = ensurePlanning(n);
@@ -10,7 +19,7 @@ function runPlanningAction(n, action, a, actor) {
     if (pageId && (!board.pages?.[pageId] || board.pages[pageId].deleted)) {
       fail("NOT_FOUND", "\u89C4\u5212\u9875\u9762\u4E0D\u5B58\u5728");
     }
-    return moveDirectory(
+    const result2 = moveDirectory(
       n,
       "planning",
       {
@@ -29,12 +38,16 @@ function runPlanningAction(n, action, a, actor) {
       },
       a
     );
+    retain();
+    return result2;
   }
   if (action === "planning.layout.get") return layoutPlanning(n, a, actor, true);
-  const previous = n.planning?.sequence;
   if (action === "planning.layout") {
     return layoutPlanning(n, a, actor).then((result2) => {
-      if (previous !== n.planning?.sequence) touch(n);
+      if (previous !== n.planning?.sequence) {
+        retain();
+        touch(n);
+      }
       return result2;
     });
   }
@@ -52,7 +65,10 @@ function runPlanningAction(n, action, a, actor) {
       if (gallery) n.cardImages["planning:" + targetId] = clone(gallery);
     }
   }
-  if (previous !== n.planning?.sequence) touch(n);
+  if (previous !== n.planning?.sequence) {
+    if (result?.transactionId) retain();
+    touch(n);
+  }
   return result;
 }
 export {

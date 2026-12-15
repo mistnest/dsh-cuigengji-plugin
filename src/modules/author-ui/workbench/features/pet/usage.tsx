@@ -13,16 +13,17 @@ export function playCompanionSound(rpc:PetRPC,sound:PetPresentation['sound']){
   if(!sound||played.has(sound.id))return;played.add(sound.id);
   void rpc('usage.asset',{action:'read',id:sound.assetId}).then(a=>{const audio=new Audio(`data:${a.mime};base64,${a.data}`);audio.volume=sound.volume;return audio.play();}).catch(()=>{/* Web autoplay can require a preceding user gesture. */});
 }
-export function useCompanionPresentation(rpc:PetRPC,index:number,sessionId?:string,presentTouches=true){
+export function useCompanionPresentation(rpc:PetRPC,index:number,sessionId?:string,presentTouches=true,writing?:{prose?:number;setting?:number}){
   const [value,setValue]=useState<PetPresentation|null>(null),[error,setError]=useState('');
-  const latest=useRef({index,sessionId,presentTouches});latest.current={index,sessionId,presentTouches};
+  const prose=writing?.prose,setting=writing?.setting;
+  const latest=useRef({index,sessionId,presentTouches,prose,setting});latest.current={index,sessionId,presentTouches,prose,setting};
   const mounted=useRef(true),sequence=useRef(0),poll=useRef<AbortController|null>(null);
   const request=useCallback(async(kind?:string)=>{
     if(!kind && poll.current)return;
     const controller=new AbortController(),seq=++sequence.current,sent=latest.current;
     if(!kind)poll.current=controller;
     try{
-      const result=await rpc('usage.presentation',{index:sent.index,sessionId:sent.sessionId,kind},sent.sessionId,controller.signal);
+      const result=await rpc('usage.presentation',{index:sent.index,sessionId:sent.sessionId,kind,...(sent.prose!==undefined?{prose:sent.prose}:{}),...(sent.setting!==undefined?{setting:sent.setting}:{})},sent.sessionId,controller.signal);
       if(mounted.current && !controller.signal.aborted && sent.sessionId===latest.current.sessionId){
         if(kind && latest.current.presentTouches && result.event?.id?.startsWith('touch:'))playCompanionSound(rpc,result.sound);
         if(seq===sequence.current){setValue(result);setError('');}
@@ -31,7 +32,7 @@ export function useCompanionPresentation(rpc:PetRPC,index:number,sessionId?:stri
     finally{if(poll.current===controller)poll.current=null;}
   },[rpc]);
   useEffect(()=>{mounted.current=true;const timer=setInterval(()=>void request(),4000);return()=>{mounted.current=false;poll.current?.abort();poll.current=null;clearInterval(timer);};},[request,sessionId]);
-  useEffect(()=>{void request();},[request,index,sessionId]);
+  useEffect(()=>{void request();},[request,index,sessionId,prose,setting]);
   return {value,error,request};
 }
 export function UsageBubble({rpc,value}:{rpc:PetRPC;value:PetPresentation|null}){

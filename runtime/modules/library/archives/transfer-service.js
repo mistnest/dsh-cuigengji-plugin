@@ -2,7 +2,8 @@ import { WorkData } from "./workspace-archive.js";
 import { catalog, copy, counts, fail, hash, checkIds, own } from "../../workspace/transfer/model.js";
 import { dataPackage, selectProjects } from "../../workspace/transfer/packages.js";
 import { recognize, inspection } from "../../workspace/transfer/recognize.js";
-import { copyInto, copyWork } from "../../workspace/transfer/copy.js";
+import { copyInto, copyWork, extractCreativeMemory } from "../../workspace/transfer/copy.js";
+import { memoryText } from "../../workspace/creative-memory/document.js";
 import { validateSharedPlans } from "../../workspace/novels/legacy/legacy.js";
 class TransferService {
   store;
@@ -43,23 +44,67 @@ class TransferService {
   }
   inspect({ file, options = {} }) {
     const value = this.validate(recognize(file, options));
-    return inspection(
-      options.intent === "preset" ? { ...value, projects: value.projects.filter((n) => n.preset), restorable: false } : value
-    );
+    if (options.intent === "preset")
+      return inspection({ ...value, kind: "preset", projects: value.projects.filter((n) => n.preset), restorable: false });
+    if (options.intent === "creativeMemory")
+      return inspection({
+        ...value,
+        kind: "preset",
+        projects: value.projects.filter((n) => n.preset || typeof n.creativeMemory === "string" && n.creativeMemory.trim()),
+        restorable: false
+      });
+    if (options.intent === "memory")
+      return inspection({
+        ...value,
+        kind: "memory",
+        projects: value.projects.filter(
+          (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0
+        ),
+        restorable: false
+      });
+    if (options.intent === "planning")
+      return inspection({
+        ...value,
+        kind: "planning",
+        projects: value.projects.filter((n) => Boolean(n.planning || n.plan)),
+        restorable: false
+      });
+    if (options.intent === "chapters")
+      return inspection({
+        ...value,
+        kind: "chapters",
+        projects: value.projects.filter((n) => Object.values(n.chapters).some((c) => !c.deleted)),
+        restorable: false
+      });
+    return inspection(value);
   }
   options(value, input) {
     if (!input || typeof input !== "object" || Array.isArray(input)) fail("\u5BFC\u5165\u9009\u9879\u65E0\u6548");
-    const presetImport = input.intent === "preset";
-    const mode = input.mode ?? (presetImport ? "copy" : value.restorable ? "restore" : "copy");
+    const intent = input.intent;
+    const presetImport = intent === "preset";
+    const memoryDocImport = intent === "creativeMemory";
+    const intentKind = intent === "preset" || intent === "creativeMemory" ? "preset" : intent === "memory" || intent === "planning" || intent === "chapters" ? intent : null;
+    const mode = input.mode ?? (intentKind ? "copy" : value.restorable ? "restore" : "copy");
     if (!["copy", "restore"].includes(mode) || input.targetId !== void 0 && input.targetId !== null && typeof input.targetId !== "string" || input.title !== void 0 && (typeof input.title !== "string" || !input.title.trim() || input.title.length > 500) || input.presetPolicy !== void 0 && !["append", "replace"].includes(input.presetPolicy))
       fail("\u5BFC\u5165\u65B9\u5F0F\u6216\u76EE\u6807\u65E0\u6548");
+    const defaultNovel = intent === "preset" ? value.projects.find((n) => n.preset) : intent === "creativeMemory" ? value.projects.find((n) => n.preset || typeof n.creativeMemory === "string" && n.creativeMemory.trim()) : intent === "memory" ? value.projects.find(
+      (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0
+    ) : intent === "planning" ? value.projects.find((n) => Boolean(n.planning || n.plan)) : intent === "chapters" ? value.projects.find((n) => Object.values(n.chapters).some((c) => !c.deleted)) : value.projects[0];
     const selection = input.selection ?? {
-      kind: presetImport ? "preset" : value.kind === "workspace" && mode === "copy" ? "works" : value.kind,
-      novelId: (presetImport ? value.projects.find((n) => n.preset) : value.projects[0])?.id,
-      includeDependencies: !presetImport
+      kind: intentKind ?? (value.kind === "workspace" && mode === "copy" ? "works" : value.kind),
+      novelId: defaultNovel?.id,
+      includeDependencies: !(presetImport || memoryDocImport)
     };
     if (presetImport && (mode !== "copy" || selection.kind !== "preset" || !input.targetId))
       fail("\u4ECE\u5199\u4F5C\u9884\u8BBE\u5165\u53E3\u5BFC\u5165\u65F6\uFF0C\u53EA\u80FD\u5C06\u9884\u8BBE\u4FDD\u5B58\u5230\u5DF2\u6709\u7684\u76EE\u6807\u4F5C\u54C1\u3002");
+    if (memoryDocImport && (mode !== "copy" || selection.kind !== "preset"))
+      fail("\u5BFC\u5165\u521B\u4F5C\u8BB0\u5FC6\u65F6\u8BF7\u9009\u62E9\u53EF\u5BFC\u5165\u7684\u521B\u4F5C\u8BB0\u5FC6\u6216\u5199\u4F5C\u9884\u8BBE\u5185\u5BB9\u3002");
+    if (intent === "memory" && (mode !== "copy" || selection.kind !== "memory"))
+      fail("\u4ECE\u8BBE\u5B9A\u5165\u53E3\u5BFC\u5165\u65F6\uFF0C\u53EA\u80FD\u5BFC\u5165\u8BBE\u5B9A\u8D44\u6599\u3002");
+    if (intent === "planning" && (mode !== "copy" || selection.kind !== "planning"))
+      fail("\u4ECE\u89C4\u5212\u5165\u53E3\u5BFC\u5165\u65F6\uFF0C\u53EA\u80FD\u5BFC\u5165\u89C4\u5212\u753B\u5E03\u3002");
+    if (intent === "chapters" && (mode !== "copy" || selection.kind !== "chapters"))
+      fail("\u6309\u6B63\u6587\u5BFC\u5165\u65F6\uFF0C\u53EA\u80FD\u5BFC\u5165\u6B63\u6587\u7AE0\u8282\u3002");
     if (mode === "restore" && !value.restorable) fail("\u8FD9\u4E2A\u6587\u4EF6\u662F\u53EF\u590D\u7528\u5185\u5BB9\uFF0C\u8BF7\u9009\u62E9\u6DFB\u52A0\u5230\u4F5C\u54C1");
     if (mode === "restore" && !["works", "workspace"].includes(selection.kind))
       fail("\u6062\u590D\u5907\u4EFD\u9700\u8981\u5B8C\u6574\u4F5C\u54C1\uFF1B\u5C40\u90E8\u5185\u5BB9\u8BF7\u9009\u62E9\u6DFB\u52A0\u5230\u4F5C\u54C1");
@@ -73,7 +118,7 @@ class TransferService {
       title: input.title?.trim(),
       selection: copy(selection),
       presetPolicy: input.presetPolicy || "append",
-      ...input.intent ? { intent: input.intent } : {},
+      ...intent ? { intent } : {},
       ...value.orderId ? { orderId: value.orderId } : {}
     };
   }
@@ -104,14 +149,29 @@ class TransferService {
         }
       }
     } else {
-      warnings.push("\u5BFC\u5165\u8BBE\u5B9A\u9700\u8981\u91CD\u65B0\u786E\u8BA4\uFF1B\u5199\u4F5C\u9884\u8BBE\u6574\u4F53\u505C\u7528\uFF0C\u6838\u5BF9\u540E\u518D\u542F\u7528\u3002");
-      if (slice.projects.some((n) => n.planning || n.plan))
-        warnings.push("\u89C4\u5212\u4F1A\u52A0\u5165\u4E3A\u72EC\u7ACB\u753B\u5E03\uFF0C\u4FDD\u7559\u8282\u70B9\u3001\u8FDE\u7EBF\u3001\u8BA8\u8BBA\u6846\u548C\u4FBF\u7B7E\u3002");
-      if (options.targetId && slice.projects.some((n) => n.preset) && state.novels[options.targetId].preset)
-        warnings.push(
-          options.presetPolicy === "replace" ? "\u5F53\u524D\u9884\u8BBE\u5C06\u88AB\u66FF\u6362\uFF0C\u65E7\u5185\u5BB9\u4FDD\u7559\u5728\u5BFC\u5165\u524D\u5907\u4EFD\u4E2D\u3002" : "\u63D0\u793A\u8BCD\u5C06\u8FFD\u52A0\u5230\u5F53\u524D\u9884\u8BBE\u672B\u5C3E\uFF0C\u4FDD\u7559\u539F\u6709\u6761\u76EE\u548C\u5F00\u5173\u3002"
-        );
-      if (!options.targetId) target += `\uFF1A${options.title || slice.projects.map((n) => n.title).join("\u3001")}`;
+      if (options.intent === "creativeMemory") {
+        const existingMemory = options.targetId ? memoryText(state.novels[options.targetId]).trim() : "";
+        if (options.targetId) {
+          target += " \xB7 \u521B\u4F5C\u8BB0\u5FC6";
+          warnings.push(
+            existingMemory ? options.presetPolicy === "replace" ? "\u5F53\u524D\u521B\u4F5C\u8BB0\u5FC6\u5C06\u88AB\u66FF\u6362\uFF0C\u65E7\u5185\u5BB9\u4FDD\u7559\u5728\u5BFC\u5165\u524D\u5907\u4EFD\u4E2D\u3002" : "\u5185\u5BB9\u5C06\u8FFD\u52A0\u5230\u5F53\u524D\u521B\u4F5C\u8BB0\u5FC6\u672B\u5C3E\uFF0C\u4FDD\u7559\u539F\u6709\u6761\u76EE\u3002" : "\u5185\u5BB9\u5C06\u5199\u5165\u76EE\u6807\u4F5C\u54C1\u7684\u300C\u521B\u4F5C\u8BB0\u5FC6\u300D\uFF0C\u5BFC\u5165\u540E\u7ACB\u5373\u5728\u300C\u8BB0\u5FC6\u300D\u9875\u53EF\u89C1\u5E76\u751F\u6548\u3002"
+          );
+        } else {
+          target = `\u65B0\u5EFA\u4F5C\u54C1\uFF08\u521B\u4F5C\u8BB0\u5FC6\uFF09\uFF1A${options.title || slice.projects.map((n) => n.title).join("\u3001")}`;
+          warnings.push("\u5C06\u65B0\u5EFA\u4F5C\u54C1\u5E76\u5199\u5165\u300C\u521B\u4F5C\u8BB0\u5FC6\u300D\uFF0C\u5BFC\u5165\u540E\u5728\u300C\u8BB0\u5FC6\u300D\u9875\u7ACB\u5373\u53EF\u89C1\u5E76\u751F\u6548\u3002");
+        }
+      } else {
+        warnings.push("\u5BFC\u5165\u8BBE\u5B9A\u9700\u8981\u91CD\u65B0\u786E\u8BA4\uFF1B\u5199\u4F5C\u9884\u8BBE\u6574\u4F53\u505C\u7528\uFF0C\u6838\u5BF9\u540E\u518D\u542F\u7528\u3002");
+        if (slice.projects.some((n) => n.planning || n.plan))
+          warnings.push("\u89C4\u5212\u4F1A\u52A0\u5165\u4E3A\u72EC\u7ACB\u753B\u5E03\uFF0C\u4FDD\u7559\u8282\u70B9\u3001\u8FDE\u7EBF\u3001\u8BA8\u8BBA\u6846\u548C\u4FBF\u7B7E\u3002");
+        if (options.targetId && slice.projects.some((n) => n.preset) && state.novels[options.targetId].preset)
+          warnings.push(
+            options.presetPolicy === "replace" ? "\u5F53\u524D\u9884\u8BBE\u5C06\u88AB\u66FF\u6362\uFF0C\u65E7\u5185\u5BB9\u4FDD\u7559\u5728\u5BFC\u5165\u524D\u5907\u4EFD\u4E2D\u3002" : "\u63D0\u793A\u8BCD\u5C06\u8FFD\u52A0\u5230\u5F53\u524D\u9884\u8BBE\u672B\u5C3E\uFF0C\u4FDD\u7559\u539F\u6709\u6761\u76EE\u548C\u5F00\u5173\u3002"
+          );
+        if (options.targetId && options.selection.kind === "preset" && typeof state.novels[options.targetId]?.creativeMemory === "string")
+          warnings.push("\u76EE\u6807\u4F5C\u54C1\u5DF2\u542F\u7528\u300C\u521B\u4F5C\u8BB0\u5FC6\u300D\uFF0C\u5BFC\u5165\u5230\u65E7\u7248\u9884\u8BBE\u4E0D\u4F1A\u6CE8\u5165 AI \u4F1A\u8BDD\uFF1B\u5982\u9700\u7ACB\u5373\u751F\u6548\uFF0C\u8BF7\u6539\u9009\u5BFC\u5165\u5230\u300C\u521B\u4F5C\u8BB0\u5FC6\u300D\u3002");
+        if (!options.targetId) target += `\uFF1A${options.title || slice.projects.map((n) => n.title).join("\u3001")}`;
+      }
       try {
         if (options.targetId) {
           const candidate = copy(state.novels[options.targetId]);
@@ -151,7 +211,7 @@ class TransferService {
         (n) => options.selection.kind === "chapters" ? Object.values(n.chapters).map((c) => ({ title: c.title, content: c.content })) : options.selection.kind === "memory" ? Object.values(n.nodes).map((m) => ({ title: m.name, content: m.content })) : options.selection.kind === "planning" ? Object.values(n.planning?.nodes || {}).map((b) => ({
           title: b.title,
           content: b.content || b.summary
-        })) : options.selection.kind === "preset" ? n.preset?.blocks.map((b) => ({ title: b.name, content: b.content })) || [] : []
+        })) : options.selection.kind === "preset" ? options.intent === "creativeMemory" ? [{ title: n.preset?.name || n.title || "\u521B\u4F5C\u8BB0\u5FC6", content: extractCreativeMemory(n) }].filter((s) => s.content) : n.preset?.blocks.map((b) => ({ title: b.name, content: b.content })) || [] : []
       ).slice(0, 3).map((sample) => ({
         ...sample,
         content: sample.content.slice(0, 600) + (sample.content.length > 600 ? "\u2026" : "")

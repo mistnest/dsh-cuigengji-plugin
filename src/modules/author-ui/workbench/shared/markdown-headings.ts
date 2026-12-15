@@ -7,9 +7,10 @@ export function extractMarkdownHeadings(markdown: string) {
   const headings: {id: string; level: 1 | 2 | 3; title: string}[] = [];
   let inFence = false, index = 0;
   for (const raw of markdown.split(/\r?\n/)) {
-    if (/^\s*(`{3,}|~{3,})/.test(raw)) { inFence = !inFence; continue; }
+    const trimmed = raw.trimStart();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) { inFence = !inFence; continue; }
     if (inFence) continue;
-    const m = /^(#{1,3})\s+(.+?)\s*#*$/.exec(raw);
+    const m = /^(#{1,3})\s+(.+?)\s*#*$/.exec(trimmed);
     if (!m) continue;
     const title = m[2].replace(/[*_`~]/g, '').trim();
     if (!title) continue;
