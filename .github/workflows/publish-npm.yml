@@ -50,8 +50,6 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Use a pinned CLI with trusted-publishing support
-        run: npm install --global npm@12.2.0 --ignore-scripts --registry=https://registry.npmjs.org
       - name: Check the release identity
         run: |
           node --input-type=module <<'NODE'
@@ -72,6 +70,8 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run check:build
+      - name: Use a pinned CLI with trusted-publishing support
+        run: npm install --global npm@12.2.0 --ignore-scripts --registry=https://registry.npmjs.org
       - name: Download and audit the same package shipped on GitHub
         env:
           GH_TOKEN: ${{ github.token }}
