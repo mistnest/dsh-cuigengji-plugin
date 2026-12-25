@@ -35,7 +35,7 @@ function libraryNovelAction(state, action, a) {
   }
   fail("UNKNOWN_ACTION", `\u672A\u77E5\u64CD\u4F5C\uFF1A${action}`);
 }
-function novelAction(state, n, action, a, binding) {
+function novelAction(state, n, action, a, binding, memoryLimit) {
   if (novelLifecycleActions.includes(action)) {
     cas(n, a);
     if (action === "novel.purge" && n.archived && a.confirm === true) retainSharedPlans(state, n);
@@ -65,7 +65,7 @@ function novelAction(state, n, action, a, binding) {
       nodes: Object.values(n.nodes).map(({ content, versions, ...v }) => v),
       edges: Object.values(n.edges).map(({ content, ...v }) => v)
     };
-  if (action === "novel.handoff") return createHandoff(n, binding, a);
+  if (action === "novel.handoff") return createHandoff(n, binding, { ...a, ...memoryLimit !== void 0 ? { memoryLimit } : {} });
   if (action === "novel.export") {
     ensurePlanning(n);
     return { format: "cuigengji", schemaVersion: 2, exportedAt: now(), novel: portableNovel(state, n) };

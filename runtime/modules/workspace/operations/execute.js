@@ -17,6 +17,7 @@ import { relationAction } from "../settings/relations.js";
 import { tavernAction } from "../settings/tavern.js";
 import { cleanupAction } from "../cleanup/actions.js";
 import { defaultHistoryPolicy } from "../cleanup/policy.js";
+import { defaultMemoryPolicy } from "../creative-memory/model.js";
 import { commitBatch } from "./commit-batch.js";
 import { fail, get } from "./records.js";
 const libraryNovelActions = /* @__PURE__ */ new Set(["novel.list", "novel.create", "novel.import"]);
@@ -34,7 +35,7 @@ function activityAction(state, action, args, actor) {
   if (actor.kind !== "human") fail("HUMAN_REQUIRED", "\u5199\u4F5C\u8BB0\u5F55\u4F9B\u4F5C\u8005\u67E5\u770B");
   return rangeActivity(state, args);
 }
-function executeOperation(state, action, args, actor, { readPreset, validateProject }, policy = defaultHistoryPolicy) {
+function executeOperation(state, action, args, actor, { readPreset, validateProject }, policy = defaultHistoryPolicy, memoryLimit = defaultMemoryPolicy.maxTokens) {
   if (libraryNovelActions.has(action)) return libraryNovelAction(state, action, args);
   if (bindingActions.has(action)) return bindingAction(state, action, args, actor);
   if (action === "cleanup.preview" || action === "cleanup.apply") return cleanupAction(state, action, args, validateProject);
@@ -52,14 +53,14 @@ function executeOperation(state, action, args, actor, { readPreset, validateProj
     novelId,
     args,
     actor,
-    (child, input) => executeOperation(state, child, input, actor, { readPreset, validateProject }, policy)
+    (child, input) => executeOperation(state, child, input, actor, { readPreset, validateProject }, policy, memoryLimit)
   );
   if (namespace === "chapter" || namespace === "volume") return manuscriptAction(novel, action, args, actor, policy);
   const handler = bookHandlers.get(namespace);
   if (handler) return handler(novel, action, args, actor, policy);
-  if (namespace === "novel") return novelAction(state, novel, action, args, binding);
-  if (action === "creativeMemory.read") return memoryRead(novel, args);
-  if (action === "creativeMemory.update") return memoryUpdate(novel, args, actor);
+  if (namespace === "novel") return novelAction(state, novel, action, args, binding, memoryLimit);
+  if (action === "creativeMemory.read") return memoryRead(novel, args, memoryLimit);
+  if (action === "creativeMemory.update") return memoryUpdate(novel, args, actor, memoryLimit);
   if (namespace === "preset") return presetAction(novel, action, args, actor, binding, readPreset);
   if (action === "tavern.preview" || action === "tavern.import") return tavernAction(novel, action, args, actor);
   if (action === "context.readMany") return readBatch(novel, parseReadItems(args.items));

@@ -238,6 +238,40 @@ test('memory round-trips subheadings, soft breaks, rules, fenced code and litera
     assert.equal(oversized.text,'');assert.ok(oversized.overBudget);assert.equal(oversized.included.length,0);
   });
 
+  test('configurable memoryPolicy raises or disables token budget across writes, prompts and queries',async t=>{
+    const {store,novelId,update,read}=await fixture(t);
+    const agent={kind:'agent',sessionId:'writer'};
+    await assert.rejects(store.dispatch('memoryPolicy.set',{maxTokens:8000},agent),{code:'HUMAN_REQUIRED'});
+    for(const bad of [-1,499,200001,12.5,'8000']){
+      await assert.rejects(store.dispatch('memoryPolicy.set',{maxTokens:bad},author),{code:'INVALID_INPUT'});
+    }
+    await update({operations:[{op:'create',content:'文'.repeat(5000),enabled:false}]});
+    const base=await read();
+    await assert.rejects(update({operations:[{op:'setEnabled',itemId:base.items[0].id,enabled:true}]}),{code:'MEMORY_BUDGET'});
+
+    const raised=await store.dispatch('memoryPolicy.set',{maxTokens:8000},author);
+    assert.deepEqual(raised,{maxTokens:8000});
+    await update({operations:[{op:'setEnabled',itemId:base.items[0].id,enabled:true}]});
+    const afterRaise=await read();
+    assert.equal(afterRaise.effective.tokenLimit,8000);
+    assert.equal(afterRaise.effective.overBudget,false);
+    assert.equal(afterRaise.effective.text.length,5000);
+
+    const service=new QueryService(store),reader={id:'x',presets:{}};
+    const queried=await service.query('creativeMemory.read',{novelId,view:'effective'},reader,['guidance']);
+    assert.equal(queried.tokenLimit,8000);
+    assert.equal(queried.overBudget,false);
+    assert.equal(queried.text.length,5000);
+
+    await store.dispatch('memoryPolicy.set',{maxTokens:0},author);
+    await update({operations:[{op:'update',itemId:base.items[0].id,content:'海'.repeat(10000)}]});
+    const unlimited=await read();
+    assert.equal(unlimited.effective.tokenLimit,0);
+    assert.equal(unlimited.effective.overBudget,false);
+    assert.deepEqual(unlimited.effective.warnings,[]);
+    assert.equal(unlimited.effective.text.length,10000);
+  });
+
   test('human and AI edits rebase by ID, conflicting sentences and destructive AI commands are protected',async t=>{
     const {update,read,call}=await fixture(t);
     const agent={kind:'agent',sessionId:'writer'};

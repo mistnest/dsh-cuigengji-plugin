@@ -42,7 +42,7 @@ export function libraryNovelAction(state: Workspace, action: string, a: Row) {
   fail('UNKNOWN_ACTION', `未知操作：${action}`);
 }
 
-export function novelAction(state: Workspace, n: Novel, action: string, a: Row, binding: Row | null) {
+export function novelAction(state: Workspace, n: Novel, action: string, a: Row, binding: Row | null, memoryLimit?: number) {
   if (novelLifecycleActions.includes(action)) {
     cas(n, a);
     if (action === 'novel.purge' && n.archived && a.confirm === true) retainSharedPlans(state, n);
@@ -72,7 +72,7 @@ export function novelAction(state: Workspace, n: Novel, action: string, a: Row, 
       nodes: Object.values(n.nodes).map(({ content, versions, ...v }) => v),
       edges: Object.values(n.edges).map(({ content, ...v }) => v),
     };
-  if (action === 'novel.handoff') return createHandoff(n, binding, a);
+  if (action === 'novel.handoff') return createHandoff(n, binding, {...a, ...(memoryLimit !== undefined ? {memoryLimit} : {})});
   if (action === 'novel.export') {
     ensurePlanning(n);
     return { format: 'cuigengji', schemaVersion: 2, exportedAt: now(), novel: portableNovel(state, n) };

@@ -21,10 +21,10 @@ function uniqueName(name: string, items: {name: string}[]) {
 export function extractCreativeMemory(source: Novel): string {
   return memoryText(source);
 }
-function mergeCreativeMemory(target:Novel,source:Novel,policy:'append'|'replace'){
+function mergeCreativeMemory(target:Novel,source:Novel,policy:'append'|'replace',memoryLimit?:number){
   const incoming=memoryItems(source);
   if(!incoming.length)fail('文件中没有可导入的创作记忆');
-  const previous=resolveEffectiveCreativeMemory(target);
+  const previous=resolveEffectiveCreativeMemory(target,undefined,memoryLimit);
   if(previous.projectionConflict)fail('memory.md 存在外部修改，请先核对');
   const items=policy==='append'?memoryItems(target):[];
   const used=new Set(items.map(i=>i.id));
@@ -32,15 +32,15 @@ function mergeCreativeMemory(target:Novel,source:Novel,policy:'append'|'replace'
     const id=used.has(item.id)?randomUUID():item.id;
     items.push({...copy(item),id});used.add(id);
   }
-  saveCollection(target,items,previous.revision+1);
+  saveCollection(target,items,previous.revision+1,undefined,memoryLimit);
 }
 
 /** Share/copy never aliases source IDs or treats imported settings as confirmed facts.
  * Version numbers remain meaningful inside the copied chapters and their references. */
-export function copyInto(source: Novel, target: Novel, options: ImportOptions): void {
+export function copyInto(source: Novel, target: Novel, options: ImportOptions, memoryLimit?: number): void {
   const n = copy(source), time = new Date().toISOString();
   if (options.intent === 'creativeMemory') {
-    mergeCreativeMemory(target, n, options.presetPolicy || 'append');
+    mergeCreativeMemory(target, n, options.presetPolicy || 'append', memoryLimit);
     target.revision++;
     target.updatedAt = time;
     return;
@@ -143,11 +143,11 @@ function mergePreset(target: Novel, preset: PresetData, policy: 'append' | 'repl
     ...(append && previous.raw !== undefined ? {raw: {previous: previous.raw, imported: value.raw ?? null}} : {})};
   validatePreset(target.preset);
 }
-export function copyWork(source: Novel, options: ImportOptions): Novel {
+export function copyWork(source: Novel, options: ImportOptions, memoryLimit?: number): Novel {
   const result = newNovel(options.title?.trim() || source.title);
   result.description = source.description || '';
   if (options.intent === 'creativeMemory') {
-    copyInto(source, result, {...options, presetPolicy: 'replace'});
+    copyInto(source, result, {...options, presetPolicy: 'replace'}, memoryLimit);
     return result;
   }
   if (typeof source.creativeMemory === 'string') {
@@ -155,6 +155,6 @@ export function copyWork(source: Novel, options: ImportOptions): Novel {
     result.creativeMemory = source.creativeMemory;
     result.creativeMemoryRevision = source.creativeMemoryRevision ?? 0;
   }
-  copyInto(source, result, options);
+  copyInto(source, result, options, memoryLimit);
   return result;
 }

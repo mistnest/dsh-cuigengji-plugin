@@ -20,6 +20,7 @@ import {relationAction} from '../settings/relations.ts';
 import {tavernAction} from '../settings/tavern.ts';
 import {cleanupAction} from '../cleanup/actions.ts';
 import {defaultHistoryPolicy} from '../cleanup/policy.ts';
+import {defaultMemoryPolicy} from '../creative-memory/model.ts';
 import {commitBatch} from './commit-batch.ts';
 import {fail, get} from './records.ts';
 
@@ -41,7 +42,7 @@ function activityAction(state: Workspace, action: string, args: Row, actor: Row)
 }
 
 /** Route an operation over one loaded workspace. Only Store commits it. */
-export function executeOperation(state: Workspace, action: string, args: Row, actor: Row, {readPreset, validateProject}: {readPreset: ReadSessionPreset; validateProject: (novel: Row) => void}, policy = defaultHistoryPolicy) {
+export function executeOperation(state: Workspace, action: string, args: Row, actor: Row, {readPreset, validateProject}: {readPreset: ReadSessionPreset; validateProject: (novel: Row) => void}, policy = defaultHistoryPolicy, memoryLimit = defaultMemoryPolicy.maxTokens) {
   if (libraryNovelActions.has(action)) return libraryNovelAction(state, action, args);
   if (bindingActions.has(action)) return bindingAction(state, action, args, actor);
   if (action === 'cleanup.preview' || action === 'cleanup.apply') return cleanupAction(state, action, args as Parameters<typeof cleanupAction>[2], validateProject);
@@ -58,13 +59,13 @@ export function executeOperation(state: Workspace, action: string, args: Row, ac
   if (novel.archived && !recycledAllowed) fail('NOVEL_RECYCLED', '作品已在回收站，请先恢复作品');
 
   if(action==='context.commitBatch')return commitBatch(state,novelId,args,actor,
-    (child,input):unknown=>executeOperation(state,child,input,actor,{readPreset,validateProject},policy));
+    (child,input):unknown=>executeOperation(state,child,input,actor,{readPreset,validateProject},policy,memoryLimit));
   if (namespace === 'chapter' || namespace === 'volume') return manuscriptAction(novel as Parameters<typeof manuscriptAction>[0], action, args, actor, policy);
   const handler = bookHandlers.get(namespace);
   if (handler) return handler(novel, action, args, actor, policy);
-  if (namespace === 'novel') return novelAction(state, novel, action, args, binding);
-  if (action === 'creativeMemory.read') return memoryRead(novel, args);
-  if (action === 'creativeMemory.update') return memoryUpdate(novel, args, actor);
+  if (namespace === 'novel') return novelAction(state, novel, action, args, binding, memoryLimit);
+  if (action === 'creativeMemory.read') return memoryRead(novel, args, memoryLimit);
+  if (action === 'creativeMemory.update') return memoryUpdate(novel, args, actor, memoryLimit);
   if (namespace === 'preset') return presetAction(novel, action, args, actor, binding, readPreset);
   if (action === 'tavern.preview' || action === 'tavern.import') return tavernAction(novel, action, args, actor);
   if (action === 'context.readMany') return readBatch(novel,parseReadItems(args.items));

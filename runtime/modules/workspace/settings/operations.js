@@ -36,6 +36,7 @@ const settingOperations = [
   ...defineOperations("settings", [
     read("settings.get"),
     write("historyPolicy.set"),
+    write("memoryPolicy.set"),
     write("graph.version.pin"),
     write("graph.directory.move"),
     read("graph.layout.get")

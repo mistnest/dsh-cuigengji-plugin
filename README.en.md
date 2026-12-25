@@ -32,21 +32,21 @@ Cuigengji is a novel-writing plugin for [DeepSeek Harness (DSH)](https://github.
 
 ## Install in DSH
 
-Requires **DSH Windows Desktop 0.2.0-rc.2 or newer** (0.8.0 verified on **DSH 0.3.0-rc.4**). No separate Git, Node.js, or build step required.
+Requires **DSH Windows Desktop 0.2.0-rc.2 or newer** (0.8.1 verified on **DSH 0.3.0-rc.4**). No separate Git, Node.js, or build step required.
 
 1. Open DSH → **Plugins → Add Plugin** (`插件 → 添加插件`).
 2. Paste the package specifier below and keep the default npm registry (or choose a mirror).
 3. Restart DSH when prompted and open **Cuigengji** (`催更姬`) from the sidebar. Future releases can be checked and installed directly inside **Settings → Software Updates**.
 
 ```text
-dsh-cuigengji-plugin@0.8.0
+dsh-cuigengji-plugin@0.8.1
 ```
 
 Keep the explicit version tag so the host does not resolve to an older cached release. Upgrades automatically back up, migrate, and verify your existing library.
 
-[Installation Guide (CN)](docs/getting-started.md) · [Offline Package (.tgz)](https://github.com/mistnest/dsh-cuigengji-plugin/releases/download/v0.8.0/dsh-cuigengji-plugin-0.8.0.tgz) · [Upgrade & Migration (CN)](docs/upgrade.md)
+[Installation Guide (CN)](docs/getting-started.md) · [Offline Package (.tgz)](https://github.com/mistnest/dsh-cuigengji-plugin/releases/download/v0.8.1/dsh-cuigengji-plugin-0.8.1.tgz) · [Upgrade & Migration (CN)](docs/upgrade.md)
 
-You can also hand the [Agent Installation Guide](docs/agent-installation.md) to an agent to handle installation, backup, and upgrade checks. See [Changelog](docs/CHANGELOG.md) for what changed in 0.8.0.
+You can also hand the [Agent Installation Guide](docs/agent-installation.md) to an agent to handle installation, backup, and upgrade checks. See [Changelog](docs/CHANGELOG.md) for what changed in 0.8.1.
 
 ## Videos & Tutorials
 

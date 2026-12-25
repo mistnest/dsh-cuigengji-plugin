@@ -1,6 +1,16 @@
-const memoryLimit = 4e3;
+const memoryTokenPresets = [2e3, 4e3, 8e3, 12e3, 16e3, 32e3, 0];
+const minMemoryTokens = 500;
+const maxMemoryTokens = 2e5;
+const defaultMemoryPolicy = { maxTokens: 4e3 };
+const memoryLimit = defaultMemoryPolicy.maxTokens;
 const memoryReminder = 2e3;
-const budgetMessage = "\u8BB0\u5FC6\u8D85\u8FC7\u7EA6 4,000 Tokens\u3002\u8BF7\u7F29\u77ED\u5185\u5BB9\u6216\u5148\u505C\u7528\u5176\u4ED6\u8BB0\u5FC6\uFF0C\u4E5F\u53EF\u4EE5\u505C\u7528\u540E\u4FDD\u5B58\u539F\u6587\u3002";
+function memoryReminderFor(limit = memoryLimit) {
+  return limit > 0 ? Math.floor(limit / 2) : 0;
+}
+function memoryBudgetMessage(limit = memoryLimit) {
+  return `\u8BB0\u5FC6\u8D85\u8FC7\u7EA6 ${limit.toLocaleString()} Tokens\u3002\u8BF7\u7F29\u77ED\u5185\u5BB9\u3001\u505C\u7528\u90E8\u5206\u8BB0\u5FC6\uFF0C\u6216\u5728\u300C\u8BBE\u7F6E \u2192 AI\u4E0E\u5199\u4F5C\u300D\u8C03\u9AD8\u521B\u4F5C\u8BB0\u5FC6\u4E0A\u9650\u3002`;
+}
+const budgetMessage = memoryBudgetMessage(memoryLimit);
 function estimateTokens(text) {
   let units = 0;
   for (const c of text) units += c.charCodeAt(0) < 128 ? 1 : 3;
@@ -53,11 +63,17 @@ function splitMarkdown(content) {
 }
 export {
   budgetMessage,
+  defaultMemoryPolicy,
   effectiveText,
   estimateTokens,
   fromPreset,
   markdown,
+  maxMemoryTokens,
+  memoryBudgetMessage,
   memoryLimit,
   memoryReminder,
+  memoryReminderFor,
+  memoryTokenPresets,
+  minMemoryTokens,
   splitMarkdown
 };

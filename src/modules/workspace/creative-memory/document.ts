@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Row} from '../operations/record-reader.ts';
 import {cas,fail,hash,now,text,touch} from '../operations/records.ts';
-import {budgetMessage,effectiveText,estimateTokens,fromPreset,markdown,memoryLimit,memoryReminder,splitMarkdown,
+import {effectiveText,estimateTokens,fromPreset,markdown,memoryBudgetMessage,memoryLimit,memoryReminderFor,splitMarkdown,
   type MemoryCollection,type MemoryItem} from './model.ts';
 
 function validateSection(item:MemoryInputFields){
@@ -53,23 +53,24 @@ function metadata(novel:Row){
   return {novelId:novel.id,source,revision,contentHash,projectionConflict};
 }
 
-export function resolveEffectiveCreativeMemory(novel:Row,render?:(value:string)=>string){
+export function resolveEffectiveCreativeMemory(novel:Row,render?:(value:string)=>string,limit=memoryLimit){
   const meta=metadata(novel),items=memoryItems(novel);
   const active=items.filter(i=>i.enabled);
   const candidate=effectiveText(active,render);
-  const estimatedTokens=estimateTokens(candidate),overBudget=estimatedTokens>memoryLimit;
+  const estimatedTokens=estimateTokens(candidate),reminderTokens=memoryReminderFor(limit);
+  const overBudget=limit>0&&estimatedTokens>limit;
   const value=overBudget?'':candidate;
-  const warnings=overBudget?[budgetMessage]:estimatedTokens>memoryReminder?['记忆偏长，建议精简或关闭暂不需要的记忆']:[];
+  const warnings=overBudget?[memoryBudgetMessage(limit)]:reminderTokens>0&&estimatedTokens>reminderTokens?['记忆偏长，建议精简或关闭暂不需要的记忆']:[];
   if(meta.projectionConflict)warnings.push('memory.md 有外部修改，已保留原文件。请先核对差异。');
-  return {...meta,text:value,effectiveHash:hash(value),estimatedTokens,overBudget,warnings,
+  return {...meta,text:value,effectiveHash:hash(value),estimatedTokens,tokenLimit:limit,reminderTokens,overBudget,warnings,
     included:overBudget?[]:active.map(i=>({id:i.id,title:i.title,summary:i.title?'':Array.from(i.content.trim().split(/(?<=[。！？!?])|[\r\n]/,1)[0]).slice(0,28).join(''),chars:i.content.length})),
     excluded:items.filter(i=>!i.enabled||overBudget).map(i=>({id:i.id,reason:i.enabled?'budget':'disabled'}))};
 }
 
-export function memoryRead(novel:Row,args:Row={}):Row {
+export function memoryRead(novel:Row,args:Row={},limit=memoryLimit):Row {
   const meta=metadata(novel);
   if(args.expectedHash!==undefined&&args.expectedHash!==meta.contentHash)fail('CONFLICT','创作记忆已更新，请重新查看目录');
-  if(args.view==='effective')return resolveEffectiveCreativeMemory(novel);
+  if(args.view==='effective')return resolveEffectiveCreativeMemory(novel,undefined,limit);
   const items=memoryItems(novel);
   if(args.view==='item'){
     const item=items.find(i=>i.id===text(args.itemId,'itemId'));
@@ -80,7 +81,7 @@ export function memoryRead(novel:Row,args:Row={}):Row {
   if(args.view==='list')return {...meta,items:items.filter(i=>(i.title+'\n'+i.content).toLowerCase().includes(query))
     .map(({id,title,level,enabled,revision})=>({id,title,...(level?{level}:{}),enabled,revision}))};
   const content=memoryText(novel);
-  if(args.view==='full')return {...meta,items,content,effective:resolveEffectiveCreativeMemory(novel),
+  if(args.view==='full')return {...meta,items,content,effective:resolveEffectiveCreativeMemory(novel,undefined,limit),
     ...(meta.projectionConflict?{externalMarkdown:novel.creativeMemory??''}:{})};
   if(args.view!==undefined)fail('INVALID_INPUT','未知的创作记忆视图');
   if(args.full===true)return {...meta,content,legacy:meta.source==='preset'&&!!novel.preset.enabled};
@@ -109,10 +110,10 @@ function create(input:Row,kind:string):MemoryItem{
   return {id:randomUUID(),...fields,
     enabled:input.enabled??true,createdAt:date,updatedAt:date,revision:1,source:{kind}};
 }
-export function saveCollection(novel:Row,items:MemoryItem[],revision:number,projection=markdown(items)){
+export function saveCollection(novel:Row,items:MemoryItem[],revision:number,projection=markdown(items),limit=memoryLimit){
   const doc:MemoryCollection={schemaVersion:1,revision,items,projectionHash:hash(projection)};
   validateCollection(doc);
-  if(estimateTokens(effectiveText(items))>memoryLimit)fail('MEMORY_BUDGET',budgetMessage);
+  if(limit>0&&estimateTokens(effectiveText(items))>limit)fail('MEMORY_BUDGET',memoryBudgetMessage(limit));
   novel.memoryCollection=doc;
   novel.creativeMemory=projection;
   novel.creativeMemoryRevision=revision;
@@ -171,7 +172,7 @@ function applyOperations(items:MemoryItem[],operations:Row[],human:boolean){
   }
 }
 
-export function memoryUpdate(novel:Row,args:Row,actor:Row={}) {
+export function memoryUpdate(novel:Row,args:Row,actor:Row={},limit=memoryLimit) {
   const meta=metadata(novel),human=actor.kind==='human';
   if(typeof args.expectedHash!=='string')fail('REVISION_REQUIRED','请先读取创作记忆，提供 expectedRevision 和 expectedHash');
   cas(meta,args);
@@ -224,9 +225,9 @@ export function memoryUpdate(novel:Row,args:Row,actor:Row={}) {
   const changed=meta.projectionConflict||JSON.stringify(items)!==original||meta.source==='preset'||
     (projection!==undefined&&projection!==memoryText(novel));
   if(changed){
-    saveCollection(novel,items,meta.revision+1,projection);
+    saveCollection(novel,items,meta.revision+1,projection,limit);
     touch(novel as {revision:number;updatedAt:string});
   }
-  const effective=resolveEffectiveCreativeMemory(novel);
+  const effective=resolveEffectiveCreativeMemory(novel,undefined,limit);
   return {...metadata(novel),changed,effectiveHash:effective.effectiveHash};
 }

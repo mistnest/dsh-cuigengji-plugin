@@ -11,7 +11,7 @@ import {DraftBuffer} from '../../shared/draft-buffer.ts';
 import {draftKey} from '../../shared/drafts.ts';
 import {trackActiveDraft,useDraftScope} from '../../shared/state.ts';
 import {downloadFile,readTransferFile} from '../transfer/file.ts';
-import {fromPreset,effectiveText,estimateTokens,budgetMessage,memoryReminder,markdown,memoryLimit,splitMarkdown,type MemoryItem} from '../../../../workspace/creative-memory/model.ts';
+import {fromPreset,effectiveText,estimateTokens,memoryBudgetMessage,memoryReminderFor,markdown,memoryLimit,splitMarkdown,type MemoryItem} from '../../../../workspace/creative-memory/model.ts';
 import {blank,section,label,modified,operations,mergeDocument,type Section,type DocumentDraft} from './editor.ts';
 import {ImportReview,type ImportSource} from './ImportReview.tsx';
 
@@ -19,7 +19,7 @@ type Props=FeatureServices&BackProps&{onLegacy():void};
 interface Document {
   novelId:string;revision:number;contentHash:string;items:MemoryItem[];source:string;
   projectionConflict:boolean;externalMarkdown?:string;
-  effective:{text:string;estimatedTokens:number;warnings:string[];included:unknown[];overBudget:boolean};
+  effective:{text:string;estimatedTokens:number;tokenLimit?:number;reminderTokens?:number;warnings:string[];included:unknown[];overBudget:boolean};
 }
 const examples=['全书使用第三人称有限视角。','用具体的动作和对话表达情绪。','每章结尾不要刻意升华主题。'];
 export function CreativeMemory(props:Props){
@@ -95,7 +95,11 @@ function Editor({call,novelId,doc,reload,onBack,backLabel='返回设置',onLegac
   const legacyArchive=useWorkspaceResource<boolean>(async signal=>!!await call('preset.get',{novelId},signal),[call,novelId]);
   const rows=draft?.rows??items,disabled=busy||saving;
   const isDirty=!!draft&&modified(draft);
+  const tokenLimit=effective.tokenLimit??memoryLimit;
+  const reminderLimit=effective.reminderTokens??memoryReminderFor(tokenLimit);
   const tokens=isDirty?estimateTokens(effectiveText(rows)):effective.estimatedTokens;
+  const overLimit=tokenLimit>0&&tokens>tokenLimit;
+  const overReminder=reminderLimit>0&&tokens>reminderLimit;
   const summary=effective.included.length+' / '+items.length+' 节 · 约 '+Array.from(effective.text).length.toLocaleString()+' 字';
   const clash=conflict&&draft?mergeDocument(draft,conflict.items):null;
   useEffect(()=>{
@@ -164,7 +168,7 @@ function Editor({call,novelId,doc,reload,onBack,backLabel='返回设置',onLegac
   async function save(projection?:'external'|'current'){
     if(locked.current||disabled||composing.current)return;
     if(!projection){
-      if(!draft||!isDirty||clash||tokens>memoryLimit)return;
+      if(!draft||!isDirty||clash||overLimit)return;
       const empty=rows.find(i=>!i.title.trim()&&!i.content.trim());
       if(empty){setWarning('请填写小节标题或正文，或删除空白小节。');jump({id:empty.id,body:false});return;}
     }
@@ -292,8 +296,8 @@ function Editor({call,novelId,doc,reload,onBack,backLabel='返回设置',onLegac
         {onBack&&<button className="icon-button" aria-label={'‹ '+backLabel} title={backLabel} onClick={onBack}>‹</button>}
         <h2>创作记忆</h2>
         <span role="status">{saving?'保存中…':isDirty?'未保存':notice||'已生效 · 约 '+Array.from(effective.text).length.toLocaleString()+' 字'}</span>
-        {tokens>memoryReminder&&<span className="memo-warning">约 {tokens.toLocaleString()} Tokens，建议精简</span>}
-        <button className={isDirty?'primary':''} disabled={disabled||!isDirty||!!clash||tokens>memoryLimit} onClick={()=>void save()}>保存</button>
+        {overReminder&&<span className="memo-warning">约 {tokens.toLocaleString()} Tokens，建议精简</span>}
+        <button className={isDirty?'primary':''} disabled={disabled||!isDirty||!!clash||overLimit} onClick={()=>void save()}>保存</button>
         <details ref={menu} className="menu"><summary aria-label="创作记忆更多操作">···</summary>
           <div className="menu-panel" onClick={()=>menu.current?.removeAttribute('open')}>
             <button onClick={()=>setModal('preview')}>查看 AI 收到的内容</button>
@@ -311,7 +315,7 @@ function Editor({call,novelId,doc,reload,onBack,backLabel='返回设置',onLegac
       {doc.projectionConflict&&<button onClick={()=>setModal('diff')}>核对外部修改</button>}
       {cacheError&&<p role="alert">草稿未能缓存，请先保存。</p>}
       {warning&&!review&&<p role="alert">{warning}</p>}
-      {tokens>memoryLimit&&<p role="alert">{budgetMessage}</p>}
+      {overLimit&&<p role="alert">{memoryBudgetMessage(tokenLimit)}</p>}
       {clash&&conflict&&<div role="alert" className="memo-conflict">同一小节或顺序有其他修改，请核对后选择。
         <div className="memo-diff">{[rows,conflict.items].map((list,i)=><div key={i}>{i?'最新保存':'我的草稿'}
           <pre>{clash.orderConflict&&list.map(label).join(' → ')}{clash.conflicts.map(id=>{
@@ -347,8 +351,8 @@ function Editor({call,novelId,doc,reload,onBack,backLabel='返回设置',onLegac
       </div>
     </div>
     {modal==='preview'&&<Modal title="查看 AI 收到的内容" close={()=>setModal(null)} className="memo-modal">
-      <div className="memo-stack"><div className="memo-line"><span>已启用 {summary}</span><span>约 {effective.estimatedTokens.toLocaleString()} / 4,000 Tokens</span></div>
-        <progress max={memoryLimit} value={effective.estimatedTokens}/>
+      <div className="memo-stack"><div className="memo-line"><span>已启用 {summary}</span><span>{tokenLimit>0?`约 ${effective.estimatedTokens.toLocaleString()} / ${tokenLimit.toLocaleString()} Tokens`:`约 ${effective.estimatedTokens.toLocaleString()} Tokens（不限制）`}</span></div>
+        {tokenLimit>0&&<progress max={tokenLimit} value={Math.min(effective.estimatedTokens,tokenLimit)}/>}
         {effective.warnings.map(w=><p className="memo-warning" key={w}>{w}</p>)}
         <pre>{effective.text||'当前没有自动提供的记忆。'}</pre>
         <small>预览本书启用的记忆。当前会话需选择本书并开启写作指引。</small>
@@ -359,7 +363,7 @@ function Editor({call,novelId,doc,reload,onBack,backLabel='返回设置',onLegac
       <div className="memo-actions">{(['current','external'] as const).map(source=><button key={source} disabled={disabled}
         onClick={()=>void save(source)}>{source==='external'?'采用外部修改':'保留当前版本'}</button>)}</div>
     </Modal>}
-    {review&&<ImportReview key={review.orderId??review.name} source={review} current={rows} busy={disabled} error={warning}
+    {review&&<ImportReview key={review.orderId??review.name} source={review} current={rows} tokenLimit={tokenLimit} busy={disabled} error={warning}
       close={()=>{setWarning('');setReview(null);}} accept={(incoming,policy)=>{
         const added=incoming.map(i=>section(i));
         revise(policy==='append'?[...rows,...added]:added,{id:added[0].id,body:false});setReview(null);

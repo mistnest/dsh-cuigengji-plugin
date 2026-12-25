@@ -16,6 +16,7 @@ import { catalog, copy, counts, fail, hash, checkIds, own } from '../../workspac
 import { dataPackage, selectProjects, type Slice } from '../../workspace/transfer/packages.ts';
 import { recognize, inspection, type Recognized } from '../../workspace/transfer/recognize.ts';
 import { copyInto, copyWork, extractCreativeMemory } from '../../workspace/transfer/copy.ts';
+import { readMemoryPolicy } from '../records/memory-policy.ts';
 import { memoryItems, memoryText } from '../../workspace/creative-memory/document.ts';
 import { validateSharedPlans } from '../../workspace/novels/legacy/legacy.ts';
 
@@ -235,12 +236,13 @@ export class TransferService {
           warnings.push('目标作品已启用「创作记忆」，导入到旧版预设不会注入 AI 会话；如需立即生效，请改选导入到「创作记忆」。');
         if (!options.targetId) target += `：${options.title || slice.projects.map((n) => n.title).join('、')}`;
       }
+      const memoryLimit = options.intent === 'creativeMemory' ? (await readMemoryPolicy(this.store.root)).maxTokens : undefined;
       try {
         if (options.targetId) {
           const candidate = copy(state.novels[options.targetId]);
-          for (const n of slice.projects) copyInto(n, candidate, options);
+          for (const n of slice.projects) copyInto(n, candidate, options, memoryLimit);
           this.store.validateProject(candidate);
-        } else for (const n of slice.projects) this.store.validateProject(copyWork(n, options));
+        } else for (const n of slice.projects) this.store.validateProject(copyWork(n, options, memoryLimit));
       } catch (e) {
         conflicts.push(e instanceof Error ? e.message : String(e));
       }
@@ -376,6 +378,7 @@ export class TransferService {
       const draft = copy(state),
         imported: Novel[] = [],
         novelIds: string[] = [];
+      const memoryLimit = plan.options.intent === 'creativeMemory' ? (await readMemoryPolicy(this.store.root)).maxTokens : undefined;
       if (plan.options.mode === 'restore') {
         for (const n of plan.slice.projects) {
           const result = this.store.importNovel(draft, {
@@ -386,13 +389,13 @@ export class TransferService {
         }
       } else if (plan.options.targetId) {
         const target = draft.novels[plan.options.targetId];
-        for (const n of plan.slice.projects) copyInto(n, target, plan.options);
+        for (const n of plan.slice.projects) copyInto(n, target, plan.options, memoryLimit);
         this.store.validateProject(target);
         novelIds.push(target.id);
         imported.push(...plan.slice.projects);
       } else {
         for (const source of plan.slice.projects) {
-          const n = copyWork(source, plan.options);
+          const n = copyWork(source, plan.options, memoryLimit);
           this.store.validateProject(n);
           draft.novels[n.id] = n;
           novelIds.push(n.id);

@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { cas, fail, hash, now, text, touch } from "../operations/records.js";
 import {
-  budgetMessage,
   effectiveText,
   estimateTokens,
   fromPreset,
   markdown,
+  memoryBudgetMessage,
   memoryLimit,
-  memoryReminder,
+  memoryReminderFor,
   splitMarkdown
 } from "./model.js";
 function validateSection(item) {
@@ -63,29 +63,32 @@ function metadata(novel) {
   const contentHash = doc ? hash(JSON.stringify([doc, projectionConflict ? hash(projection) : doc.projectionHash])) : source === "preset" ? hash(JSON.stringify(novel.preset)) : hash(projection);
   return { novelId: novel.id, source, revision, contentHash, projectionConflict };
 }
-function resolveEffectiveCreativeMemory(novel, render) {
+function resolveEffectiveCreativeMemory(novel, render, limit = memoryLimit) {
   const meta = metadata(novel), items = memoryItems(novel);
   const active = items.filter((i) => i.enabled);
   const candidate = effectiveText(active, render);
-  const estimatedTokens = estimateTokens(candidate), overBudget = estimatedTokens > memoryLimit;
+  const estimatedTokens = estimateTokens(candidate), reminderTokens = memoryReminderFor(limit);
+  const overBudget = limit > 0 && estimatedTokens > limit;
   const value = overBudget ? "" : candidate;
-  const warnings = overBudget ? [budgetMessage] : estimatedTokens > memoryReminder ? ["\u8BB0\u5FC6\u504F\u957F\uFF0C\u5EFA\u8BAE\u7CBE\u7B80\u6216\u5173\u95ED\u6682\u4E0D\u9700\u8981\u7684\u8BB0\u5FC6"] : [];
+  const warnings = overBudget ? [memoryBudgetMessage(limit)] : reminderTokens > 0 && estimatedTokens > reminderTokens ? ["\u8BB0\u5FC6\u504F\u957F\uFF0C\u5EFA\u8BAE\u7CBE\u7B80\u6216\u5173\u95ED\u6682\u4E0D\u9700\u8981\u7684\u8BB0\u5FC6"] : [];
   if (meta.projectionConflict) warnings.push("memory.md \u6709\u5916\u90E8\u4FEE\u6539\uFF0C\u5DF2\u4FDD\u7559\u539F\u6587\u4EF6\u3002\u8BF7\u5148\u6838\u5BF9\u5DEE\u5F02\u3002");
   return {
     ...meta,
     text: value,
     effectiveHash: hash(value),
     estimatedTokens,
+    tokenLimit: limit,
+    reminderTokens,
     overBudget,
     warnings,
     included: overBudget ? [] : active.map((i) => ({ id: i.id, title: i.title, summary: i.title ? "" : Array.from(i.content.trim().split(/(?<=[。！？!?])|[\r\n]/, 1)[0]).slice(0, 28).join(""), chars: i.content.length })),
     excluded: items.filter((i) => !i.enabled || overBudget).map((i) => ({ id: i.id, reason: i.enabled ? "budget" : "disabled" }))
   };
 }
-function memoryRead(novel, args = {}) {
+function memoryRead(novel, args = {}, limit = memoryLimit) {
   const meta = metadata(novel);
   if (args.expectedHash !== void 0 && args.expectedHash !== meta.contentHash) fail("CONFLICT", "\u521B\u4F5C\u8BB0\u5FC6\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u67E5\u770B\u76EE\u5F55");
-  if (args.view === "effective") return resolveEffectiveCreativeMemory(novel);
+  if (args.view === "effective") return resolveEffectiveCreativeMemory(novel, void 0, limit);
   const items = memoryItems(novel);
   if (args.view === "item") {
     const item = items.find((i) => i.id === text(args.itemId, "itemId"));
@@ -99,7 +102,7 @@ function memoryRead(novel, args = {}) {
     ...meta,
     items,
     content,
-    effective: resolveEffectiveCreativeMemory(novel),
+    effective: resolveEffectiveCreativeMemory(novel, void 0, limit),
     ...meta.projectionConflict ? { externalMarkdown: novel.creativeMemory ?? "" } : {}
   };
   if (args.view !== void 0) fail("INVALID_INPUT", "\u672A\u77E5\u7684\u521B\u4F5C\u8BB0\u5FC6\u89C6\u56FE");
@@ -137,10 +140,10 @@ function create(input, kind) {
     source: { kind }
   };
 }
-function saveCollection(novel, items, revision, projection = markdown(items)) {
+function saveCollection(novel, items, revision, projection = markdown(items), limit = memoryLimit) {
   const doc = { schemaVersion: 1, revision, items, projectionHash: hash(projection) };
   validateCollection(doc);
-  if (estimateTokens(effectiveText(items)) > memoryLimit) fail("MEMORY_BUDGET", budgetMessage);
+  if (limit > 0 && estimateTokens(effectiveText(items)) > limit) fail("MEMORY_BUDGET", memoryBudgetMessage(limit));
   novel.memoryCollection = doc;
   novel.creativeMemory = projection;
   novel.creativeMemoryRevision = revision;
@@ -200,7 +203,7 @@ function applyOperations(items, operations, human) {
     }
   }
 }
-function memoryUpdate(novel, args, actor = {}) {
+function memoryUpdate(novel, args, actor = {}, limit = memoryLimit) {
   const meta = metadata(novel), human = actor.kind === "human";
   if (typeof args.expectedHash !== "string") fail("REVISION_REQUIRED", "\u8BF7\u5148\u8BFB\u53D6\u521B\u4F5C\u8BB0\u5FC6\uFF0C\u63D0\u4F9B expectedRevision \u548C expectedHash");
   cas(meta, args);
@@ -255,10 +258,10 @@ function memoryUpdate(novel, args, actor = {}) {
   }
   const changed = meta.projectionConflict || JSON.stringify(items) !== original || meta.source === "preset" || projection !== void 0 && projection !== memoryText(novel);
   if (changed) {
-    saveCollection(novel, items, meta.revision + 1, projection);
+    saveCollection(novel, items, meta.revision + 1, projection, limit);
     touch(novel);
   }
-  const effective = resolveEffectiveCreativeMemory(novel);
+  const effective = resolveEffectiveCreativeMemory(novel, void 0, limit);
   return { ...metadata(novel), changed, effectiveHash: effective.effectiveHash };
 }
 export {

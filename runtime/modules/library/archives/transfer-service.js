@@ -3,6 +3,7 @@ import { catalog, copy, counts, fail, hash, checkIds, own } from "../../workspac
 import { dataPackage, selectProjects } from "../../workspace/transfer/packages.js";
 import { recognize, inspection } from "../../workspace/transfer/recognize.js";
 import { copyInto, copyWork, extractCreativeMemory } from "../../workspace/transfer/copy.js";
+import { readMemoryPolicy } from "../records/memory-policy.js";
 import { memoryItems, memoryText } from "../../workspace/creative-memory/document.js";
 import { validateSharedPlans } from "../../workspace/novels/legacy/legacy.js";
 class TransferService {
@@ -170,12 +171,13 @@ class TransferService {
           warnings.push("\u76EE\u6807\u4F5C\u54C1\u5DF2\u542F\u7528\u300C\u521B\u4F5C\u8BB0\u5FC6\u300D\uFF0C\u5BFC\u5165\u5230\u65E7\u7248\u9884\u8BBE\u4E0D\u4F1A\u6CE8\u5165 AI \u4F1A\u8BDD\uFF1B\u5982\u9700\u7ACB\u5373\u751F\u6548\uFF0C\u8BF7\u6539\u9009\u5BFC\u5165\u5230\u300C\u521B\u4F5C\u8BB0\u5FC6\u300D\u3002");
         if (!options.targetId) target += `\uFF1A${options.title || slice.projects.map((n) => n.title).join("\u3001")}`;
       }
+      const memoryLimit = options.intent === "creativeMemory" ? (await readMemoryPolicy(this.store.root)).maxTokens : void 0;
       try {
         if (options.targetId) {
           const candidate = copy(state.novels[options.targetId]);
-          for (const n of slice.projects) copyInto(n, candidate, options);
+          for (const n of slice.projects) copyInto(n, candidate, options, memoryLimit);
           this.store.validateProject(candidate);
-        } else for (const n of slice.projects) this.store.validateProject(copyWork(n, options));
+        } else for (const n of slice.projects) this.store.validateProject(copyWork(n, options, memoryLimit));
       } catch (e) {
         conflicts.push(e instanceof Error ? e.message : String(e));
       }
@@ -271,6 +273,7 @@ class TransferService {
         });
       }
       const draft = copy(state), imported = [], novelIds = [];
+      const memoryLimit = plan.options.intent === "creativeMemory" ? (await readMemoryPolicy(this.store.root)).maxTokens : void 0;
       if (plan.options.mode === "restore") {
         for (const n of plan.slice.projects) {
           const result2 = this.store.importNovel(draft, {
@@ -281,13 +284,13 @@ class TransferService {
         }
       } else if (plan.options.targetId) {
         const target = draft.novels[plan.options.targetId];
-        for (const n of plan.slice.projects) copyInto(n, target, plan.options);
+        for (const n of plan.slice.projects) copyInto(n, target, plan.options, memoryLimit);
         this.store.validateProject(target);
         novelIds.push(target.id);
         imported.push(...plan.slice.projects);
       } else {
         for (const source of plan.slice.projects) {
-          const n = copyWork(source, plan.options);
+          const n = copyWork(source, plan.options, memoryLimit);
           this.store.validateProject(n);
           draft.novels[n.id] = n;
           novelIds.push(n.id);

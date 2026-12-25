@@ -17,10 +17,10 @@ function uniqueName(name, items) {
 function extractCreativeMemory(source) {
   return memoryText(source);
 }
-function mergeCreativeMemory(target, source, policy) {
+function mergeCreativeMemory(target, source, policy, memoryLimit) {
   const incoming = memoryItems(source);
   if (!incoming.length) fail("\u6587\u4EF6\u4E2D\u6CA1\u6709\u53EF\u5BFC\u5165\u7684\u521B\u4F5C\u8BB0\u5FC6");
-  const previous = resolveEffectiveCreativeMemory(target);
+  const previous = resolveEffectiveCreativeMemory(target, void 0, memoryLimit);
   if (previous.projectionConflict) fail("memory.md \u5B58\u5728\u5916\u90E8\u4FEE\u6539\uFF0C\u8BF7\u5148\u6838\u5BF9");
   const items = policy === "append" ? memoryItems(target) : [];
   const used = new Set(items.map((i) => i.id));
@@ -29,12 +29,12 @@ function mergeCreativeMemory(target, source, policy) {
     items.push({ ...copy(item), id });
     used.add(id);
   }
-  saveCollection(target, items, previous.revision + 1);
+  saveCollection(target, items, previous.revision + 1, void 0, memoryLimit);
 }
-function copyInto(source, target, options) {
+function copyInto(source, target, options, memoryLimit) {
   const n = copy(source), time = (/* @__PURE__ */ new Date()).toISOString();
   if (options.intent === "creativeMemory") {
-    mergeCreativeMemory(target, n, options.presetPolicy || "append");
+    mergeCreativeMemory(target, n, options.presetPolicy || "append", memoryLimit);
     target.revision++;
     target.updatedAt = time;
     return;
@@ -225,11 +225,11 @@ function mergePreset(target, preset, policy) {
   };
   validatePreset(target.preset);
 }
-function copyWork(source, options) {
+function copyWork(source, options, memoryLimit) {
   const result = newNovel(options.title?.trim() || source.title);
   result.description = source.description || "";
   if (options.intent === "creativeMemory") {
-    copyInto(source, result, { ...options, presetPolicy: "replace" });
+    copyInto(source, result, { ...options, presetPolicy: "replace" }, memoryLimit);
     return result;
   }
   if (typeof source.creativeMemory === "string") {
@@ -237,7 +237,7 @@ function copyWork(source, options) {
     result.creativeMemory = source.creativeMemory;
     result.creativeMemoryRevision = source.creativeMemoryRevision ?? 0;
   }
-  copyInto(source, result, options);
+  copyInto(source, result, options, memoryLimit);
   return result;
 }
 export {

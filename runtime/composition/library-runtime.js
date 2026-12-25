@@ -1,5 +1,6 @@
 import { snapshot } from "../platform/files/storage-head.js";
 import { readHistoryPolicy } from "../modules/library/records/history-policy.js";
+import { readMemoryPolicy } from "../modules/library/records/memory-policy.js";
 import { Store } from "./store.js";
 import { WorkData } from "../modules/library/archives/workspace-archive.js";
 import { TransferService } from "../modules/library/archives/transfer-service.js";
@@ -21,7 +22,7 @@ class LibraryService extends LibraryRoots {
       return snapshot(root, async (head) => head ? {
         root,
         epoch,
-        stamp: JSON.stringify([head.rootEpoch, head.generation, head.txId, await readHistoryPolicy(root)])
+        stamp: JSON.stringify([head.rootEpoch, head.generation, head.txId, await readHistoryPolicy(root), await readMemoryPolicy(root)])
       } : void 0);
     });
   }

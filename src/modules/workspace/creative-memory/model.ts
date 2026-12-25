@@ -19,9 +19,20 @@ export interface MemoryCollection {
   projectionHash:string;
 }
 export type MemoryInput = Pick<MemoryItem,'title'|'content'|'enabled'|'legacyTemplate'|'level'>;
-export const memoryLimit=4000;
+export const memoryTokenPresets = [2000, 4000, 8000, 12000, 16000, 32000, 0] as const;
+export const minMemoryTokens = 500;
+export const maxMemoryTokens = 200000;
+export const defaultMemoryPolicy = {maxTokens: 4000};
+export interface MemoryPolicy {maxTokens: number}
+export const memoryLimit=defaultMemoryPolicy.maxTokens;
 export const memoryReminder=2000;
-export const budgetMessage='记忆超过约 4,000 Tokens。请缩短内容或先停用其他记忆，也可以停用后保存原文。';
+export function memoryReminderFor(limit:number=memoryLimit){
+  return limit>0?Math.floor(limit/2):0;
+}
+export function memoryBudgetMessage(limit:number=memoryLimit){
+  return `记忆超过约 ${limit.toLocaleString()} Tokens。请缩短内容、停用部分记忆，或在「设置 → AI与写作」调高创作记忆上限。`;
+}
+export const budgetMessage=memoryBudgetMessage(memoryLimit);
 export function estimateTokens(text:string){
   // Conservative local estimate, never a claim about a provider's billed count.
   let units=0;

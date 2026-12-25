@@ -120,6 +120,39 @@ export default async function creativeMemory({call, url, context}) {
   await expect(page.getByRole('alert')).toContainText('4,000');
   await toggle(1);await finish();expect((await read()).items[1].content).toHaveLength(4100);
 
+  // Raise Creative Memory token limit in Settings -> AI与写作 and verify live unlock + unlimited mode.
+  await button('设置').click();
+  await page.getByRole('button',{name:'AI与写作'}).click();
+  const limitSelect=page.getByRole('combobox',{name:'创作记忆 Token 上限'});
+  await expect(limitSelect).toHaveValue('4000');
+  await limitSelect.selectOption('8000');
+  await expect(limitSelect).toHaveValue('8000');
+  await page.getByRole('button',{name:'关闭'}).click();
+  await toggle(1);await expect(save).toBeEnabled();await finish();
+  expect((await read()).effective.tokenLimit).toBe(8000);
+  await page.getByLabel('创作记忆更多操作').click();await button('查看 AI 收到的内容').click();
+  await expect(dialog).toContainText('/ 8,000 Tokens');
+  await page.getByRole('button',{name:'关闭'}).click();
+
+  await button('设置').click();
+  await page.getByRole('button',{name:'AI与写作'}).click();
+  await limitSelect.selectOption('custom');
+  await page.getByRole('spinbutton',{name:'自定义创作记忆 Token 上限'}).fill('10000');
+  await page.getByRole('button',{name:'应用',exact:true}).click();
+  await expect(page.getByRole('spinbutton',{name:'自定义创作记忆 Token 上限'})).toHaveValue('10000');
+  await limitSelect.selectOption('0');
+  await expect(limitSelect).toHaveValue('0');
+  await page.getByRole('button',{name:'关闭'}).click();
+  await page.getByLabel('创作记忆更多操作').click();await button('查看 AI 收到的内容').click();
+  await expect(dialog).toContainText('（不限制）');
+  await page.getByRole('button',{name:'关闭'}).click();
+
+  await button('设置').click();
+  await page.getByRole('button',{name:'AI与写作'}).click();
+  await page.getByRole('button',{name:'重置创作记忆 Token 上限'}).click();
+  await expect(limitSelect).toHaveValue('4000');
+  await page.getByRole('button',{name:'关闭'}).click();
+
   // Load a saved Markdown document, including a deliberately noncanonical untouched section.
   const principles=[
     '1. **严守人物知情边界**：严格立足当前视点人物的所见所闻。林舟只能看见白露收起了信，不能知道她在信封背面写了什么。',

@@ -1,6 +1,8 @@
 import {publish} from '../platform/files/storage-head.ts';
 import {historyPolicyPath, readHistoryPolicy} from '../modules/library/records/history-policy.ts';
 import {historyPolicy} from '../modules/workspace/cleanup/policy.ts';
+import {memoryPolicyPath, readMemoryPolicy} from '../modules/library/records/memory-policy.ts';
+import {memoryPolicy} from '../modules/workspace/creative-memory/policy.ts';
 import {exists} from '../modules/library/upgrade/backup.ts';
 import {readPlanningSnapshot,readDecorations} from '../modules/workspace/planning/overview.ts';
 import {checkOccupancy,stageRun,retireRun,type RunIntent} from '../modules/library/transactions/run-occupancy.ts';
@@ -105,18 +107,23 @@ export class Store extends ProjectStore {
     });
   }
 
+  memoryLimit() {
+    return readMemoryPolicy(this.root).then(policy => policy.maxTokens);
+  }
+
   // Store instances belong to one library. Never share compiled text across library switches.
   private readonly compiled=new Map<string,string>();
   private async promptState(sessionId:string,requireReady=false) {
     const actor={kind:'agent',sessionId};
+    const tokenLimit=await this.memoryLimit();
     const resolve=(state:Workspace,book?:Row)=>{
       const binding=bindingAction(state,'binding.get',{},actor) as Row|null;
       const guidanceEnabled=(bindingAction(state,'guidance.get',{},actor) as {enabled:boolean}).enabled;
       const novel=book??(binding&&state.novels[binding.novelId]);
       if(!binding||!guidanceEnabled||!novel)return {binding,guidanceEnabled,preset:null};
       const memory=resolveEffectiveCreativeMemory(novel,value=>novel.variables?.enabled?
-        variableAction(novel,'variables.render',{text:value,...(binding.chapterId?{chapterId:binding.chapterId,position:'start'}:{})},actor).content:value);
-      const key=JSON.stringify([this.publishedEpoch??this.root,novel.id,memory.effectiveHash,'shared-canvas-v20']);
+        variableAction(novel,'variables.render',{text:value,...(binding.chapterId?{chapterId:binding.chapterId,position:'start'}:{})},actor).content:value,tokenLimit);
+      const key=JSON.stringify([this.publishedEpoch??this.root,novel.id,memory.effectiveHash,tokenLimit,'shared-canvas-v20']);
       const cached=this.compiled.get(key);
       const content=cached??(memory.text?'作者的写作要求：\n'+memory.text:'');
       if(cached===undefined){
@@ -218,6 +225,15 @@ export class Store extends ProjectStore {
         return policy;
       });
     }
+    if (action === 'memoryPolicy.set') {
+      validateWorkspaceOperation(action, args, actor);
+      return this.withLock(async () => {
+        await this.transaction.recover();
+        const policy = memoryPolicy(args, await readMemoryPolicy(this.root));
+        await publish(memoryPolicyPath(this.root), JSON.stringify(policy));
+        return policy;
+      });
+    }
     return runWorkspaceTransaction(this, workspaceCommand(this,action,args,actor,async state=>{
       await checkOccupancy(this.root,action,args,actor,state);
       guard?.(state);
@@ -243,8 +259,14 @@ export class Store extends ProjectStore {
         }),
       validateProject: (novel: Row) => this.validateProject(novel),
     };
-    if (action==='context.commitBatch'||(!isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action)))
-      return readHistoryPolicy(this.root).then(policy => executeOperation(state, action, args, actor, dependencies, policy));
+    const needsHistory = action==='context.commitBatch'||(!isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action));
+    const needsMemory = action==='context.commitBatch'||action==='creativeMemory.read'||action==='creativeMemory.update'||action==='novel.handoff';
+    if (needsHistory || needsMemory) {
+      return Promise.all([
+        needsHistory ? readHistoryPolicy(this.root) : Promise.resolve(undefined),
+        needsMemory ? this.memoryLimit() : Promise.resolve(undefined),
+      ]).then(([policy, limit]) => executeOperation(state, action, args, actor, dependencies, policy, limit));
+    }
     return executeOperation(state, action, args, actor, dependencies);
   }
 }

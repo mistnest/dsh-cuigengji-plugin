@@ -10,6 +10,7 @@ import {SettingsAction,SettingsGroup,SettingsRow} from './SettingsRow.tsx';
 import {AutoSaveSettings} from './AutoSaveSettings.tsx';
 import {EditorSettings} from './EditorSettings.tsx';
 import {HistoryPolicySettings} from './HistoryPolicySettings.tsx';
+import {MemoryPolicySettings} from './MemoryPolicySettings.tsx';
 import {LibraryDirectory} from './LibraryDirectory.tsx';
 import {ExternalAccessSettings} from './ExternalAccess.tsx';
 import {defaults,useWorkbenchPreferences} from './preferences-state.tsx';
@@ -30,7 +31,7 @@ export function SettingsDialog({updates,openUpdates,close,novelTitle,onPreset,gu
   React.useLayoutEffect(()=>{if(openUpdates){setCategory('updates');setQuery('')}},[openUpdates]);
   const {update,error}=useWorkbenchPreferences();
   const searching=Boolean(query.trim());
-  const available=(id:SettingId)=>id==='guidance'?Boolean(guidance):id==='preset'?Boolean(onPreset):id==='variables'?Boolean(onVariables):id==='transfer'?Boolean(onData):id==='historyPolicy'||id==='directoryPath'||id==='external-access'||id==='pet-usage'?Boolean(call):true;
+  const available=(id:SettingId)=>id==='guidance'?Boolean(guidance):id==='preset'?Boolean(onPreset):id==='variables'?Boolean(onVariables):id==='transfer'?Boolean(onData):id==='historyPolicy'||id==='memoryPolicy'||id==='directoryPath'||id==='external-access'||id==='pet-usage'?Boolean(call):true;
   const matched=(id:SettingId)=>available(id)&&matchesSetting(id,query);
   const ids=Object.keys(settingsItems) as SettingId[];
   const visibleCategories=categories.filter(item=>ids.some(id=>settingsItems[id].category===item.id&&matched(id))&&(searching||item.id===category));
@@ -63,6 +64,7 @@ export function SettingsDialog({updates,openUpdates,close,novelTitle,onPreset,gu
               {show('variables')&&onVariables&&<SettingsAction icon="sliders" title="剧情变量" description="按章节跟踪人物属性、物品与状态变化，支持常见酒馆变量宏。" onClick={onVariables}/>}
             </SettingsGroup>
             {!onPreset&&!searching&&<p className="settings-hint">打开具体作品后，可在这里设置它的创作记忆与剧情变量。</p>}
+            {show('memoryPolicy')&&call&&<MemoryPolicySettings call={call}/>}
             <SettingsGroup title="外部客户端接入">
               {show('external-access')&&call&&<ExternalAccessSettings call={call}/>}
             </SettingsGroup>

@@ -27,6 +27,7 @@ export interface HumanServices {
 }
 
 import {readHistoryPolicy} from '../../library/records/history-policy.ts';
+import {readMemoryPolicy} from '../../library/records/memory-policy.ts';
 import { readFileSync } from 'node:fs';
 import { HUMAN_ACTIONS } from '../catalog/actions.ts';
 import { convertLegacyExport } from '../../workspace/transfer/formats/legacy.ts';
@@ -80,7 +81,7 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
       if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 512)) {
         throw invalid('sessionId 必须是有效的会话标识');
       }
-      if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'historyPolicy.set', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
+      if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'historyPolicy.set', 'memoryPolicy.set', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
         throw Object.assign(new Error('请选择一个 DSH 会话'), { code: 'SESSION_REQUIRED' });
       }
       if(rpcId && services.exportResponse && ['workspace.export','novel.export','transfer.export'].includes(action)){
@@ -102,7 +103,8 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
         return {ok:true,value:{opened:true}};
       }
       if (action === 'settings.get') {
-        return { ok: true, value: { standaloneAvailable:!!services.openStandalone,dataRoot:services.dataRoot,historyPolicy:await readHistoryPolicy(services.dataRoot),libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
+        const [historyPolicy, memoryPolicy] = await Promise.all([readHistoryPolicy(services.dataRoot), readMemoryPolicy(services.dataRoot)]);
+        return { ok: true, value: { standaloneAvailable:!!services.openStandalone,dataRoot:services.dataRoot,historyPolicy,memoryPolicy,libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
       }
       if(action.startsWith('library.')){
         if(!libraries)throw invalid('作品库管理服务未初始化');

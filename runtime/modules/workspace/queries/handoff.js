@@ -4,7 +4,7 @@ import { orderedDirectory } from "../chapters/order.js";
 const live = (values) => Object.values(values ?? {}).filter((value) => !value.deleted);
 const ordered = (values) => live(values).sort((a, b) => a.order - b.order);
 const excerpt = (value, limit) => typeof value === "string" && value.length > limit ? `${value.slice(0, limit)}\u2026` : typeof value === "string" ? value : "";
-function createHandoff(novel, sessionBinding, { chapterLimit = 20, includeCreativeMemory = true, includeEffective = false } = {}) {
+function createHandoff(novel, sessionBinding, { chapterLimit = 20, includeCreativeMemory = true, includeEffective = false, memoryLimit } = {}) {
   const binding = sessionBinding?.novelId === novel.id ? sessionBinding : null;
   const volumes = ordered(novel.volumes);
   const chapters = orderedDirectory(Object.values(novel.chapters ?? {}), volumes);
@@ -19,9 +19,9 @@ function createHandoff(novel, sessionBinding, { chapterLimit = 20, includeCreati
   const indexed = chapters.slice(Math.max(chapters.length - limit, 0));
   const current = chapters.find((chapter) => chapter.id === binding?.chapterId);
   if (current && !indexed.includes(current)) indexed.unshift(current);
-  const outline = includeCreativeMemory ? memoryRead(novel) : void 0;
+  const outline = includeCreativeMemory ? memoryRead(novel, {}, memoryLimit) : void 0;
   return {
-    ...includeCreativeMemory && includeEffective ? { effectiveMemory: resolveEffectiveCreativeMemory(novel) } : {},
+    ...includeCreativeMemory && includeEffective ? { effectiveMemory: resolveEffectiveCreativeMemory(novel, void 0, memoryLimit) } : {},
     ...outline && "headings" in outline && outline.headings.length ? { creativeMemory: { headings: outline.headings.slice(0, 20).map((h) => ({ ...h, title: excerpt(h.title, 96) })), total: outline.headings.length, contentHash: outline.contentHash } } : {},
     novel: {
       id: novel.id,

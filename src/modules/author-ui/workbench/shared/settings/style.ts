@@ -65,7 +65,11 @@ export const settingsStyles=`
 .cuigengji .settings-row p,.cuigengji .settings-data-path p {font-size:12px;line-height:1.52;color:var(--cg-muted);margin:3px 0 0;}
 .cuigengji .settings-control {display:flex;align-items:center;gap:5px;flex:none;max-width:48%;}
 .cuigengji .settings-control select,.cuigengji .settings-mobile-category select {min-height:34px;padding:4px 11px;font-size:12.5px;border-radius:8px;border:1px solid color-mix(in srgb,var(--cg-ink) 14%,var(--cg-line));background-color:var(--cg-paper);color:var(--cg-ink);cursor:pointer;transition:border-color .15s,box-shadow .15s;}
-.cuigengji .settings-control select {max-width:142px;}
+.cuigengji .settings-control select {max-width:158px;}
+.cuigengji .settings-control input.settings-number-input {width:104px;min-height:34px;padding:4px 10px;font-size:12.5px;font-variant-numeric:tabular-nums;border-radius:8px;border:1px solid color-mix(in srgb,var(--cg-ink) 14%,var(--cg-line));background:var(--cg-paper);color:var(--cg-ink);appearance:textfield;}
+.cuigengji .settings-control input.settings-number-input::-webkit-inner-spin-button,.cuigengji .settings-control input.settings-number-input::-webkit-outer-spin-button {-webkit-appearance:none;margin:0;}
+.cuigengji .settings-control input.settings-number-input:focus {outline:none;border-color:var(--cg-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--cg-accent) 12%,transparent);}
+.cuigengji .settings-inline-alert {margin:0;padding:8px 16px 12px;font-size:12px;}
 .cuigengji .settings-control select:hover,.cuigengji .settings-mobile-category select:hover {border-color:color-mix(in srgb,var(--cg-accent) 42%,var(--cg-line));}
 .cuigengji .settings-control button {min-height:30px;padding:4px 12px;border-radius:8px;white-space:nowrap;font-size:12px;}
 .cuigengji .settings-control .settings-reset {width:26px;height:26px;min-width:26px;min-height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--cg-muted);display:inline-flex;align-items:center;justify-content:center;opacity:.68;transition:opacity .15s,background .15s,color .15s;}

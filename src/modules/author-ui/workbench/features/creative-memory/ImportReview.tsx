@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {Modal} from '../../shared/Modal.tsx';
-import {budgetMessage,estimateTokens,effectiveText,memoryLimit,splitMarkdown,type MemoryInput} from '../../../../workspace/creative-memory/model.ts';
+import {estimateTokens,effectiveText,memoryBudgetMessage,memoryLimit,splitMarkdown,type MemoryInput} from '../../../../workspace/creative-memory/model.ts';
 
 export interface ImportSource {
   name:string;
@@ -11,7 +11,7 @@ export interface ImportSource {
   orderId?:string;
   choose?:(id:string)=>void;
 }
-export function ImportReview({source,current,close,accept,busy,error}:{source:ImportSource;current:MemoryInput[];close:()=>void;
+export function ImportReview({source,current,tokenLimit=memoryLimit,close,accept,busy,error}:{source:ImportSource;current:MemoryInput[];tokenLimit?:number;close:()=>void;
   accept:(items:MemoryInput[],policy:string)=>void;busy:boolean;error:string}){
   const [policy,setPolicy]=useState('append');
   const [split,setSplit]=useState(!!source.raw&&/\.md$/i.test(source.name));
@@ -19,6 +19,7 @@ export function ImportReview({source,current,close,accept,busy,error}:{source:Im
   const rows=split&&source.raw?splitMarkdown(source.raw):source.items;
   const items=rows.map((i,n)=>({...i,enabled:changes[n]??i.enabled}));
   const tokens=estimateTokens(effectiveText(policy==='append'?[...current,...items]:items));
+  const overLimit=tokenLimit>0&&tokens>tokenLimit;
   return <Modal title="导入记忆" close={close} className="memo-modal">
     <div className="memo-stack">
       <strong>{source.name} · 共 {items.length} 节</strong>
@@ -33,10 +34,10 @@ export function ImportReview({source,current,close,accept,busy,error}:{source:Im
         <input type="checkbox" checked={items[n].enabled} onChange={e=>setChanges({...changes,[n]:e.target.checked})}/>
         <span>{i.title&&<strong>{i.title}　</strong>}<small>{i.enabled?'原已启用':'原已停用'}</small><br/>{i.content}</span>
       </label>)}
-      <div>导入后约 {tokens.toLocaleString()} / 4,000 Tokens</div>
-      {(tokens>memoryLimit||error)&&<div role="alert">{error||budgetMessage}</div>}
+      <div>{tokenLimit>0?`导入后约 ${tokens.toLocaleString()} / ${tokenLimit.toLocaleString()} Tokens`:`导入后约 ${tokens.toLocaleString()} Tokens（不限制）`}</div>
+      {(overLimit||error)&&<div role="alert">{error||memoryBudgetMessage(tokenLimit)}</div>}
       <div className="memo-actions"><button onClick={close}>取消</button>
-        <button className="primary" disabled={busy||tokens>memoryLimit||!items.length} onClick={()=>accept(items,policy)}>确认导入</button></div>
+        <button className="primary" disabled={busy||overLimit||!items.length} onClick={()=>accept(items,policy)}>确认导入</button></div>
     </div>
   </Modal>;
 }

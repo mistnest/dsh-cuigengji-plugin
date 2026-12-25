@@ -20,6 +20,7 @@ export const settingsItems={
   'canvas-scroll':{category:'editor',title:'画布滚轮动作',keywords:'画布滚动操作 规划 设定 触摸板 触控板 鼠标 滚轮 动作 双指 平移 缩放 捏合 手势'},
   guidance:{category:'writing',title:'当前会话写作指引',keywords:'提示词 开启 关闭 注入 聊天 代码 工具 MCP'},
   preset:{category:'writing',title:'创作记忆',keywords:'预设 提示词 文风 叙述 风格 表达 要求'},
+  memoryPolicy:{category:'writing',title:'创作记忆 Token 上限',keywords:'创作记忆 token 上限 限制 预算 4000 不限制 长度 字数 提示词'},
   variables:{category:'writing',title:'剧情变量',keywords:'状态 属性 等级 物品 MVU 酒馆 初始化 快照 角色 变量'},
   'external-access':{category:'writing',title:'MCP 连接管理',keywords:'外部 Agent 查阅 反重力 agy 独立 写手 只读 读写 权限 授权 作品 调用记录'},
   'pet-visible':{category:'pet',title:'开启桌宠',keywords:'显示 隐藏 桌面 陪伴'},

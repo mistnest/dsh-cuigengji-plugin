@@ -11,8 +11,10 @@ import { authorizeReadItems, parseReadItems } from "./batch-input.js";
 import { readBatch } from "./batch.js";
 class QueryService {
   #readSnapshot;
+  #memoryLimit;
   constructor(source) {
     this.#readSnapshot = source.withQuerySnapshot.bind(source);
+    this.#memoryLimit = source.memoryLimit ? source.memoryLimit.bind(source) : async () => void 0;
   }
   async query(action, input, reader, modules, scope = {}) {
     const { capability, args } = parseQuery(action, input);
@@ -28,10 +30,10 @@ class QueryService {
       if (action === "preset.read") return { novelId: novel.id, ...await readerPreset(novel, reader) };
       if (action === "guidance.read") {
         const guide = readerGuidance(args.section || "core", modules, ["preset", "all"].includes(args.section) ? await readerPreset(novel, reader) : void 0, scope.writableModules);
-        return ["creativeMemory", "all"].includes(args.section) ? { ...guide, novelId: novel.id, effectiveMemory: resolveEffectiveCreativeMemory(novel) } : guide;
+        return ["creativeMemory", "all"].includes(args.section) ? { ...guide, novelId: novel.id, effectiveMemory: resolveEffectiveCreativeMemory(novel, void 0, await this.#memoryLimit()) } : guide;
       }
-      if (action === "creativeMemory.read") return memoryRead(novel, args);
-      if (action.startsWith("novel.")) return workspaceQuery(state, novel, action, { ...args, includeCreativeMemory: modules.includes("guidance"), includeEffective: modules.includes("guidance") }, scope.novelIds);
+      if (action === "creativeMemory.read") return memoryRead(novel, args, await this.#memoryLimit());
+      if (action.startsWith("novel.")) return workspaceQuery(state, novel, action, { ...args, includeCreativeMemory: modules.includes("guidance"), includeEffective: modules.includes("guidance"), memoryLimit: await this.#memoryLimit() }, scope.novelIds);
       if (capability.module === "annotations") return annotationAction(novel, action, args, {});
       if (capability.module === "manuscript") return manuscriptQuery(novel, action, args);
       if (capability.module === "settings") return settingsQuery(novel, action, args);

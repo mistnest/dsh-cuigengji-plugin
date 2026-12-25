@@ -14,14 +14,17 @@ import {readBatch} from './batch.ts';
 
 interface QuerySource {
   withQuerySnapshot<Result>(action: string, args: Row, read: (state: Workspace) => Promise<Result>): Promise<Result>;
+  memoryLimit?(): Promise<number>;
 }
 
 /** The query service receives only a reader for a consistent, saved snapshot. */
 export class QueryService {
   readonly #readSnapshot: QuerySource['withQuerySnapshot'];
+  readonly #memoryLimit: () => Promise<number | undefined>;
 
   constructor(source: QuerySource) {
     this.#readSnapshot = source.withQuerySnapshot.bind(source);
+    this.#memoryLimit = source.memoryLimit ? source.memoryLimit.bind(source) : async () => undefined;
   }
 
   async query(action:string,input:unknown,reader:QueryReader,modules:readonly ReaderModule[],scope:{novelIds?:readonly string[]|null;writableModules?:readonly ReaderModule[]}={}){
@@ -38,10 +41,10 @@ export class QueryService {
       if(action==='preset.read')return {novelId:novel!.id,...await readerPreset(novel!,reader)};
       if(action==='guidance.read'){
         const guide=readerGuidance(args.section||'core',modules,['preset','all'].includes(args.section)?await readerPreset(novel!,reader):undefined,scope.writableModules);
-        return ['creativeMemory','all'].includes(args.section)?{...guide,novelId:novel!.id,effectiveMemory:resolveEffectiveCreativeMemory(novel!)}:guide;
+        return ['creativeMemory','all'].includes(args.section)?{...guide,novelId:novel!.id,effectiveMemory:resolveEffectiveCreativeMemory(novel!,undefined,await this.#memoryLimit())}:guide;
       }
-      if(action==='creativeMemory.read')return memoryRead(novel!,args);
-      if(action.startsWith('novel.'))return workspaceQuery(state,novel,action,{...args,includeCreativeMemory:modules.includes('guidance'),includeEffective:modules.includes('guidance')},scope.novelIds);
+      if(action==='creativeMemory.read')return memoryRead(novel!,args,await this.#memoryLimit());
+      if(action.startsWith('novel.'))return workspaceQuery(state,novel,action,{...args,includeCreativeMemory:modules.includes('guidance'),includeEffective:modules.includes('guidance'),memoryLimit:await this.#memoryLimit()},scope.novelIds);
       if(capability.module==='annotations')return annotationAction(novel as Novel,action,args,{});
       if(capability.module==='manuscript')return manuscriptQuery(novel!,action,args);
       if(capability.module==='settings')return settingsQuery(novel!,action,args);

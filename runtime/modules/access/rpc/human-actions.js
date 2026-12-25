@@ -1,4 +1,5 @@
 import { readHistoryPolicy } from "../../library/records/history-policy.js";
+import { readMemoryPolicy } from "../../library/records/memory-policy.js";
 import { readFileSync } from "node:fs";
 import { HUMAN_ACTIONS } from "../catalog/actions.js";
 import { convertLegacyExport } from "../../workspace/transfer/formats/legacy.js";
@@ -55,7 +56,7 @@ function createHumanDispatcher(ctx, services) {
       if (sessionId !== void 0 && (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 512)) {
         throw invalid("sessionId \u5FC5\u987B\u662F\u6709\u6548\u7684\u4F1A\u8BDD\u6807\u8BC6");
       }
-      if (!action.startsWith("library.") && !action.startsWith("transfer.") && !["activity.today", "activity.stats", "pet.desktop", "novel.list", "novel.create", "novel.import", "legacy.preview", "settings.get", "historyPolicy.set", "maintenance.status", "maintenance.verify", "workspace.status", "workspace.export", "workspace.preview", "workspace.import"].includes(action) && !sessionId) {
+      if (!action.startsWith("library.") && !action.startsWith("transfer.") && !["activity.today", "activity.stats", "pet.desktop", "novel.list", "novel.create", "novel.import", "legacy.preview", "settings.get", "historyPolicy.set", "memoryPolicy.set", "maintenance.status", "maintenance.verify", "workspace.status", "workspace.export", "workspace.preview", "workspace.import"].includes(action) && !sessionId) {
         throw Object.assign(new Error("\u8BF7\u9009\u62E9\u4E00\u4E2A DSH \u4F1A\u8BDD"), { code: "SESSION_REQUIRED" });
       }
       if (rpcId && services.exportResponse && ["workspace.export", "novel.export", "transfer.export"].includes(action)) {
@@ -76,7 +77,8 @@ function createHumanDispatcher(ctx, services) {
         return { ok: true, value: { opened: true } };
       }
       if (action === "settings.get") {
-        return { ok: true, value: { standaloneAvailable: !!services.openStandalone, dataRoot: services.dataRoot, historyPolicy: await readHistoryPolicy(services.dataRoot), libraryEpoch: libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies["@deepseek-ai/dsh-tools"] } };
+        const [historyPolicy, memoryPolicy] = await Promise.all([readHistoryPolicy(services.dataRoot), readMemoryPolicy(services.dataRoot)]);
+        return { ok: true, value: { standaloneAvailable: !!services.openStandalone, dataRoot: services.dataRoot, historyPolicy, memoryPolicy, libraryEpoch: libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies["@deepseek-ai/dsh-tools"] } };
       }
       if (action.startsWith("library.")) {
         if (!libraries) throw invalid("\u4F5C\u54C1\u5E93\u7BA1\u7406\u670D\u52A1\u672A\u521D\u59CB\u5316");

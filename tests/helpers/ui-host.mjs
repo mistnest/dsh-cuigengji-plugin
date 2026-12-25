@@ -25,7 +25,7 @@ export async function startWorkbench(root, bundle) {
     usage: new UsageService(join(root, 'usage')),
     updates: {async dispatch(action) {
       updates.push(action);
-      return {currentVersion:'0.8.0', channel:'local-or-unmanaged', status:'latest', attempts:[], job:null};
+      return {currentVersion:'0.8.1', channel:'local-or-unmanaged', status:'latest', attempts:[], job:null};
     }},
     dispatch: store.dispatch.bind(store), workbenchView: store.workbenchView.bind(store),
   });

@@ -1,6 +1,8 @@
 import { publish } from "../platform/files/storage-head.js";
 import { historyPolicyPath, readHistoryPolicy } from "../modules/library/records/history-policy.js";
 import { historyPolicy } from "../modules/workspace/cleanup/policy.js";
+import { memoryPolicyPath, readMemoryPolicy } from "../modules/library/records/memory-policy.js";
+import { memoryPolicy } from "../modules/workspace/creative-memory/policy.js";
 import { exists } from "../modules/library/upgrade/backup.js";
 import { readPlanningSnapshot, readDecorations } from "../modules/workspace/planning/overview.js";
 import { checkOccupancy, stageRun, retireRun } from "../modules/library/transactions/run-occupancy.js";
@@ -92,17 +94,21 @@ class Store extends ProjectStore {
       return value;
     });
   }
+  memoryLimit() {
+    return readMemoryPolicy(this.root).then((policy) => policy.maxTokens);
+  }
   // Store instances belong to one library. Never share compiled text across library switches.
   compiled = /* @__PURE__ */ new Map();
   async promptState(sessionId, requireReady = false) {
     const actor = { kind: "agent", sessionId };
+    const tokenLimit = await this.memoryLimit();
     const resolve = (state, book) => {
       const binding = bindingAction(state, "binding.get", {}, actor);
       const guidanceEnabled = bindingAction(state, "guidance.get", {}, actor).enabled;
       const novel = book ?? (binding && state.novels[binding.novelId]);
       if (!binding || !guidanceEnabled || !novel) return { binding, guidanceEnabled, preset: null };
-      const memory = resolveEffectiveCreativeMemory(novel, (value) => novel.variables?.enabled ? variableAction(novel, "variables.render", { text: value, ...binding.chapterId ? { chapterId: binding.chapterId, position: "start" } : {} }, actor).content : value);
-      const key = JSON.stringify([this.publishedEpoch ?? this.root, novel.id, memory.effectiveHash, "shared-canvas-v20"]);
+      const memory = resolveEffectiveCreativeMemory(novel, (value) => novel.variables?.enabled ? variableAction(novel, "variables.render", { text: value, ...binding.chapterId ? { chapterId: binding.chapterId, position: "start" } : {} }, actor).content : value, tokenLimit);
+      const key = JSON.stringify([this.publishedEpoch ?? this.root, novel.id, memory.effectiveHash, tokenLimit, "shared-canvas-v20"]);
       const cached = this.compiled.get(key);
       const content = cached ?? (memory.text ? "\u4F5C\u8005\u7684\u5199\u4F5C\u8981\u6C42\uFF1A\n" + memory.text : "");
       if (cached === void 0) {
@@ -195,6 +201,15 @@ class Store extends ProjectStore {
         return policy;
       });
     }
+    if (action === "memoryPolicy.set") {
+      validateWorkspaceOperation(action, args, actor);
+      return this.withLock(async () => {
+        await this.transaction.recover();
+        const policy = memoryPolicy(args, await readMemoryPolicy(this.root));
+        await publish(memoryPolicyPath(this.root), JSON.stringify(policy));
+        return policy;
+      });
+    }
     return runWorkspaceTransaction(this, workspaceCommand(this, action, args, actor, async (state) => {
       await checkOccupancy(this.root, action, args, actor, state);
       guard?.(state);
@@ -221,8 +236,14 @@ class Store extends ProjectStore {
       }),
       validateProject: (novel) => this.validateProject(novel)
     };
-    if (action === "context.commitBatch" || !isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action))
-      return readHistoryPolicy(this.root).then((policy) => executeOperation(state, action, args, actor, dependencies, policy));
+    const needsHistory = action === "context.commitBatch" || !isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action);
+    const needsMemory = action === "context.commitBatch" || action === "creativeMemory.read" || action === "creativeMemory.update" || action === "novel.handoff";
+    if (needsHistory || needsMemory) {
+      return Promise.all([
+        needsHistory ? readHistoryPolicy(this.root) : Promise.resolve(void 0),
+        needsMemory ? this.memoryLimit() : Promise.resolve(void 0)
+      ]).then(([policy, limit]) => executeOperation(state, action, args, actor, dependencies, policy, limit));
+    }
     return executeOperation(state, action, args, actor, dependencies);
   }
 }
