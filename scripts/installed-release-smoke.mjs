@@ -76,7 +76,8 @@ try {
   assert.equal((await execute('cuigengji_context','preset.read',{novelId:derived.id},sessionId)).content,'安装包专属写作要求');
   assert.deepEqual(await execute('cuigengji_memory','graph.list',{novelId:derived.id},sessionId),[],'explicit novel scope must work through the installed MCP');
   const setting=await execute('cuigengji_memory','graph.create',{novelId:novel.id,name:'安装包合成设定',type:'world_entry',content:'整理不能改变设定正文。'},sessionId);
-  const settingLayout=await execute('cuigengji_memory','graph.arrange',{novelId:novel.id,members:[{id:setting.id,expectedRevision:setting.revision}],requestId:'installed-setting-layout'},sessionId);
+  assert.ok(setting.position,'agent-created setting cards receive an automatic canvas position');
+  const settingLayout=await execute('cuigengji_memory','graph.arrange',{novelId:novel.id,mode:'all',members:[{id:setting.id,expectedRevision:setting.revision}],requestId:'installed-setting-layout'},sessionId);
   assert.equal(settingLayout.length,1);assert.equal((await execute('cuigengji_memory','graph.get',{novelId:novel.id,nodeId:setting.id},sessionId)).content,setting.content);
   // Native child sessions use the same focus tools, without inherited locks.
   // This fixture exercises the installed tool boundary without any model calls.
