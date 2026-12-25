@@ -21,7 +21,7 @@ const commands = {
   'external.records': z.strictObject({ id, limit: z.number().int().min(1).max(200).optional() }),
 };
 export const connectionsDescription =
-  '为作者管理外部助手的长期 MCP 连接。先 external.status 读当前配置和 revision，作品 ID 从 cuigengji_project 的 novel.list 获取。create 必须明确 novelIds（书 ID 数组，整个库才用 null）及 permissions，模块 manuscript/settings/planning/guidance 每项选 none/read/write。update 需 id、expectedRevision，只传要变的字段；权限按模块局部更新。revoke 用 id、expectedRevision 撤销；records 按 id 查调用。冲突后先重读，不能用旧配置覆盖作者修改。正式写作内容与连接管理独立。所有 action 使用 external. 前缀。';
+  '为作者管理外部助手的长期 MCP 连接。先 external.status 读当前配置和 revision，作品 ID 从 cuigengji_project 的 novel.list 获取。create 必须明确 novelIds（书 ID 数组，整个库才用 null）及 permissions，模块 manuscript/settings/planning/guidance/annotations 每项选 none/read/write。正文批注含摘录，还需正文读权限。update 需 id、expectedRevision，只传要变的字段；权限按模块局部更新。revoke 用 id、expectedRevision 撤销；records 按 id 查调用。冲突后先重读，不能用旧配置覆盖作者修改。正式写作内容与连接管理独立。所有 action 使用 external. 前缀。';
 const moduleProperties = Object.fromEntries(
   READER_MODULES.map((m) => [m, { type: 'string', enum: ['none', 'read', 'write'] }]),
 );

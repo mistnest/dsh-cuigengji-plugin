@@ -1,3 +1,5 @@
+import {snapshot} from '../platform/files/storage-head.ts';
+import {readHistoryPolicy} from '../modules/library/records/history-policy.ts';
 import {Store} from './store.ts';
 import {WorkData} from '../modules/library/archives/workspace-archive.ts';
 import {TransferService} from '../modules/library/archives/transfer-service.ts';
@@ -13,6 +15,19 @@ export function createLibraryRuntime(root:string,options:{allowCreate?:boolean}=
 export type LibraryRuntime=ReturnType<typeof createLibraryRuntime>;
 
 export class LibraryService extends LibraryRoots<LibraryRuntime> {
+  // Only short reads enter the gate. A browser launch must never own a library lease.
+  windowVersion() {
+    return this.use(async()=>{
+      const {store,maintenance}=this.current;
+      const root=store.root,epoch=this.libraryEpoch;
+      await maintenance.ensureReady();
+      // History policy is published outside the project transaction journal.
+      return snapshot(root,async head=>head?{
+        root,epoch,stamp:JSON.stringify([head.rootEpoch,head.generation,head.txId,await readHistoryPolicy(root)]),
+      }:undefined);
+    });
+  }
+
   constructor(root: string, options: LibraryOptions = {}) {
     super(root, createLibraryRuntime, options);
   }

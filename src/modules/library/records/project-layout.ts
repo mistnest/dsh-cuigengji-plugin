@@ -1,3 +1,4 @@
+import {splitAnnotations} from './annotation-records.ts';
 import {sectionFiles, creativeMemoryFile} from './section-files.ts';
 import {fileId, pageKey, managedFileKey, shortFileId, uniqueFileName, validManagedFileName} from './file-names.ts';
 export {fileId, pageKey, managedFileKey, shortFileId, readableFileName, validManagedFileName} from './file-names.ts';
@@ -28,7 +29,7 @@ export const bookPath = (id: string, directories: ProjectDirectories) => {
   return 'novels/' + directories[id];
 };
 export const legacyBookPath = (id: string) => 'novels/' + fileId(id);
-export const sections = ['chapters', 'nodes', 'edges', 'memoryGroups', 'planning', 'preset', 'plan', 'tavernSources', 'collaboration', 'collaborationProgress','variables','cardImages','creativeMemory'] as const;
+export const sections = ['chapters', 'nodes', 'edges', 'memoryGroups', 'planning', 'preset', 'plan', 'tavernSources', 'collaboration', 'collaborationProgress','variables','cardImages','creativeMemory','memoryCollection','annotations'] as const;
 export const libraryRow = (novel: Row) => ({...Object.fromEntries(['id', 'title', 'description', 'revision', 'archived', 'archivedAt', 'createdAt', 'updatedAt'].filter(key => own(novel, key)).map(key => [key, novel[key]])),
   ...((novel.hasCollaboration||collaborationIndex(novel))?{hasCollaboration:true}:{}),
   ...((novel.collaboration?.sharedPlan||collaborationIndex(novel)?.sharedPlan||novel.sharedPlan)?{sharedPlan:novel.collaboration?.sharedPlan||collaborationIndex(novel)?.sharedPlan||novel.sharedPlan}:{}),
@@ -150,6 +151,7 @@ export function splitNovel(id: string, novel: Row, directories: ProjectDirectori
   const readable = storageVersion >= 4;
   put('project.json', projectRecord(novel));
   if (novel.creativeMemory) files.set(base + '/' + creativeMemoryFile, novel.creativeMemory);
+  if(novel.annotations)splitAnnotations(novel.annotations,put);
   if(novel.cardImages){put('images/index.json',Object.fromEntries(Object.entries(novel.cardImages).map(([key,gallery])=>[key,galleryIndex(gallery as CardImageGallery)])));for(const [key,gallery] of Object.entries(novel.cardImages))put('images/'+fileId(key)+'.json',gallery);}
 
   const chapterIndex: Record<string, ChapterIndex> = {};

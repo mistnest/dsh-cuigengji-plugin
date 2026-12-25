@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useLayoutEffect,useState} from 'react';
 import {useWorkspacePreference} from '../shared/workspace-state.ts';
 import type {TransferShortcut} from '../../../workspace/transfer/types.ts';
 
@@ -23,7 +23,7 @@ export function useWorkbenchNavigation(sessionId:string,novelId?:string) {
   const [referenceReturn,setReferenceReturn]=useState<BookPage|null>(null);
   const [referenceTarget,setReferenceTarget]=useState<(ReferenceTarget&{page:BookPage})|null>(null);
   const tab=route.kind==='home'?'chapters':route.kind==='transfer'?'data':route.page;
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     setSavedPage(route.kind==='home'?'welcome':tab);
     if(route.kind==='management'||route.kind==='transfer')setSavedReturn(route.returnTo.kind==='home'?'welcome':route.returnTo.page);
   },[route]);

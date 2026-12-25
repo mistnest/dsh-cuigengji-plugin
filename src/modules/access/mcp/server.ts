@@ -15,7 +15,7 @@ const legacyContracts: Record<string, {inputSchema: unknown; describe: (action: 
   preset: {inputSchema:presetJsonSchema, describe:presetActionDescription},
   variables: {inputSchema:variablesJsonSchema, describe:variableActionDescription},
   guidance: {
-    inputSchema:{type:'object',additionalProperties:true,properties:{section:{type:'string',enum:['core','project','write','plan','memory','revise','variables','preset','all']},novelId:{type:'string'}}},
+    inputSchema:{type:'object',additionalProperties:true,properties:{section:{type:'string',enum:['core','project','write','plan','memory','revise','variables','creativeMemory','preset','all']},novelId:{type:'string'}}},
     describe:()=> '按需读取催更姬的写作指引模块，填写 section。基础规则不要求绑定作品；preset/all 会附带目标作品的有效预设，未选作品时注明预设不可用，规则仍可读取。参考文件相对返回的 resourceBase。',
   },
 };

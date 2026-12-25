@@ -1,13 +1,10 @@
 import type { FeatureServices } from '../../shared/workspace-state.ts';
 import {
   kind,
-  settingFactNames,
   settingStatusNames,
   type SettingDocument,
   type SettingEdge,
-  type SettingFactType,
   type SettingIndex,
-  type SettingStatus,
 } from './model.ts';
 import type { GroupItem } from '../../shared/groups.tsx';
 import type { TransferShortcut } from '../../../../workspace/transfer/types.ts';
@@ -57,11 +54,7 @@ function settingBadges(value: SettingDocument): ArchiveChip[] {
   const list: ArchiveChip[] = [];
   if (value.status === 'stale') list.push({ label: settingStatusNames.stale, tone: 'warn', dot: true });
   else if (value.status === 'retired') list.push({ label: settingStatusNames.retired, tone: 'muted', dot: true });
-  else if (value.status === 'unconfirmed' || value.factType === 'unconfirmed')
-    list.push({ label: settingFactNames.unconfirmed, tone: 'warn', dot: true });
-  else if (value.factType && value.factType !== 'fact')
-    list.push({ label: settingFactNames[value.factType] || value.factType, tone: 'default', dot: true });
-  else list.push({ label: settingFactNames.fact, tone: 'ok', dot: true });
+  else if (value.status === 'unconfirmed') list.push({label:settingStatusNames.unconfirmed,tone:'warn',dot:true});
 
   if (value.storyTime?.trim()) list.push({ label: value.storyTime.trim(), icon: 'clock' });
   return list;
@@ -81,7 +74,7 @@ export function NodeEditor({
   children,
   referenceName,
 }: NodeProps) {
-  const fresh = useResource(
+  const fresh = useResource<SettingDocument|null>(
     () => (initial.id ? call('graph.get', { novelId, nodeId: initial.id }) : Promise.resolve(null)),
     [call, novelId, initial.id, latest?.revision],
   );
@@ -93,7 +86,7 @@ export function NodeEditor({
       busy,
       run,
       fields: nodeFields,
-      labels: { status: '核对状态' },
+      labels: { status: '设定状态' },
       load: () => call('graph.get', { novelId, nodeId: initial.id }),
       persist: (patch, remote) =>
         call('graph.update', { novelId, nodeId: initial.id, expectedRevision: remote.revision, ...patch }),
@@ -270,40 +263,6 @@ export function NodeEditor({
         </p>
       )}
       {remoteChanged && <p className="notice">作品有新修改，输入已保留。保存时会合并互不影响的内容。</p>}
-      {value.status === 'stale' && !value.deleted && value.id && (
-        <div className="notice" role="status" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-          <span>引用的正文或依赖设定已有更新，请核对后恢复有效状态。</span>
-          <button
-            type="button"
-            disabled={busy || dirty}
-            title={dirty ? '请先保存当前修改' : undefined}
-            onClick={() =>
-              void run(async () => {
-                const liveChapters: { id: string; revision: number; deleted?: boolean }[] = await call('chapter.list', {
-                  novelId,
-                });
-                const byId = new Map(liveChapters.filter((c) => !c.deleted).map((c) => [c.id, c.revision]));
-                const refreshedSources = (value.sources || [])
-                  .filter((src) => byId.has(src.chapterId))
-                  .map((src) => ({ chapterId: src.chapterId, revision: byId.get(src.chapterId)! }));
-                const next = await call('graph.update', {
-                  novelId,
-                  nodeId: value.id,
-                  expectedRevision: base.revision,
-                  status: 'active',
-                  sources: refreshedSources,
-                  requestId: crypto.randomUUID(),
-                  reason: '核对来源正文并恢复有效',
-                });
-                accept(next);
-                saved(next);
-              })
-            }
-          >
-            已核对，更新依据并恢复有效
-          </button>
-        </div>
-      )}
       {cacheError && (
         <p className="notice error" role="alert">
           {cacheError}
@@ -312,6 +271,11 @@ export function NodeEditor({
       {value.id && <CardGallery kind="memory" nodeId={value.id} disabled={busy || value.deleted} />}
       {editing ? (
         <fieldset disabled={busy} className="editor-fields document-fields detail-edit-card">
+          <div className="setting-state-options" role="group" aria-label="设定状态">
+            {(['active','unconfirmed','retired'] as const).map(status=>
+              <button type="button" key={status} aria-pressed={(value.status??'active')===status}
+                onClick={()=>set('status',status)}>{settingStatusNames[status]}</button>)}
+          </div>
           <label>
             名称
             <input value={value.name} onChange={(e) => set('name', e.target.value)} />
@@ -344,46 +308,6 @@ export function NodeEditor({
                 >
                   <option value="character_card">角色卡</option>
                   <option value="world_entry">世界书</option>
-                </select>
-              </label>
-              <label>
-                设定性质
-                <select
-                  aria-label="设定性质"
-                  value={value.factType || 'fact'}
-                  onChange={(e) => {
-                    const next = e.target.value as SettingFactType;
-                    change((old) => ({
-                      ...old,
-                      factType: next,
-                      status:
-                        next === 'unconfirmed'
-                          ? 'unconfirmed'
-                          : old.status === 'unconfirmed'
-                            ? ('active' as SettingStatus)
-                            : old.status,
-                    }));
-                  }}
-                >
-                  {Object.entries(settingFactNames).map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                核对状态
-                <select
-                  aria-label="核对状态"
-                  value={value.status || 'active'}
-                  onChange={(e) => set('status', e.target.value as SettingStatus)}
-                >
-                  {Object.entries(settingStatusNames).map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
                 </select>
               </label>
               <label>
@@ -462,12 +386,14 @@ export function NodeEditor({
           )}
           {value.sources?.map((src, idx) => (
             <ChapterEvidence
-              key={`${src.chapterId}:${src.revision}:${idx}`}
+              key={src.chapterId+':'+src.revision+':'+idx}
               call={call}
               novelId={novelId}
               onChapter={onChapter}
               source={src}
               title={chapters.find((c) => c.id === src.chapterId)?.title}
+              note={fresh.value?.sourceWarnings?.some(w=>w.chapterId===src.chapterId && w.savedRevision===src.revision)
+                ? '对应正文有更新' : undefined}
             />
           ))}
         </section>

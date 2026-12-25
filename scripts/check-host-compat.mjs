@@ -95,6 +95,11 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
       return {status:response.status,result:(await response.json()).result};
     },{action,args,sessionId});assert.equal(result.status,200);assert.equal(result.result.ok,true,JSON.stringify(result));return result.result.value;
   };
+  if(!cliMode){
+    assert.equal((await rpc('settings.get')).standaloneAvailable,true);
+    await expect(workbench.locator('.workbench-header').getByRole('button',{name:'独立窗口',exact:true})).toBeVisible();
+    report.checks.push('desktop sidebar offers the standalone window without launching an external browser');
+  }
   assert.equal(await rpc('binding.get'),null,'browsing and creating a work must not bind the conversation');
   const novelId=(await rpc('novel.list')).find(book=>book.title==='雾港 · 新宿主兼容验收').id;
   const chapter=await rpc('chapter.create',{novelId,title:'第一章 兼容验收',content:'　　雨停以后，灯还亮着。'});
@@ -102,7 +107,10 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
   await rpc('graph.create',{novelId,type:'world_entry',name:'雾港街区',summary:'逐行编辑验收',content:''});
   await rpc('planning.apply',{novelId,requestId:crypto.randomUUID(),operations:[{op:'node.create',value:{title:'灯塔来信',summary:'在码头发现新线索',content:'两条行动线索在灯塔会合。',position:{x:200,y:200}}}]});
   await workbench.getByRole('complementary',{name:'章节目录',exact:true}).getByText('第一章 兼容验收',{exact:true}).click();const prose=workbench.getByRole('textbox',{name:'正文',exact:true});await expect(prose).toHaveValue('　　雨停以后，灯还亮着。');
-  const edited='　　雨停以后，灯还亮着。\n\n　　门外传来**脚步声**。';await prose.fill(edited);await expect.poll(async()=>(await rpc('chapter.get',{novelId,chapterId:chapter.id})).content).toBe(edited);
+  const probeTool=async(name,action,args={})=>{
+    const response=await page.request.post(new URL('/api/isolated-cuigengji-probe',url).href,{headers:{origin:new URL(url).origin},data:{sessionId,name,action,args}});assert.equal(response.status(),200);return response.json();
+  };
+  let edited='　　雨停以后，灯还亮着。\n\n　　门外传来**脚步声**。';await prose.fill(edited);await expect.poll(async()=>(await rpc('chapter.get',{novelId,chapterId:chapter.id})).content).toBe(edited);
   await expect(workbench.getByRole('button',{name:'页内预览',exact:true})).toHaveCount(0);
   await workbench.getByLabel('章节设置',{exact:true}).click();
   await expect(workbench.getByRole('button',{name:'阅读预览',exact:true})).toHaveCount(0);
@@ -112,6 +120,36 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
   await compare.getByRole('button',{name:'返回正文',exact:true}).click();
   await expect(prose).toHaveValue(edited);
   report.checks.push('sidebar entry, first work, manuscript read/edit/autosave');
+  await prose.evaluate(el=>{el.focus();const at=el.value.indexOf('脚步声');el.setSelectionRange(at,at+3);});
+  await prose.press('Control+Alt+m');
+  const commentDialog=workbench.getByRole('dialog',{name:'带意见塞入对话'});
+  await expect(commentDialog).toBeVisible();
+  const commentInput=commentDialog.getByRole('textbox',{name:'修改意见'});
+  await commentInput.fill('点明是谁走近。');
+  await commentInput.press('Enter');
+  await expect(commentDialog).toBeHidden();
+  await expect(workbench.locator('.quote-savebar-notice')).toHaveText('已带意见塞进对话');
+  const dshQuote=page.locator('[data-quote-preview]').last();
+  await expect(dshQuote).toBeVisible({timeout:10000});
+  await expect(dshQuote).toContainText('点明是谁走近');
+  // Remove the quote chip natively inside DSH composer to verify the full Claude Code-style loop.
+  await dshQuote.locator('button').click({force:true});
+  await expect(page.locator('[data-quote-preview]')).toHaveCount(0);
+  // Keep verifying backend atomic chapter revision & tool replay on the installed host.
+  const target={novelId,chapterId:chapter.id};
+  const note=await rpc('annotation.create',{...target,chapterRevision:chapter.revision+1,start:edited.indexOf('脚步声'),end:edited.indexOf('脚步声')+3,quote:'脚步声',content:'点明是谁走近。'});
+  const listed=(await probeTool('cuigengji_project','annotation.list',target)).result.items;
+  assert.equal(listed[0].quote,'脚步声');assert.equal(listed[0].author,'human');
+  const revision={novelId,requestId:crypto.randomUUID(),items:[
+    {action:'chapter.update',args:{chapterId:chapter.id,expectedRevision:listed[0].chapterRevision,patch:{oldText:listed[0].quote,newText:'守夜人的脚步声'}}},
+    {action:'annotation.resolve',args:{chapterId:chapter.id,annotationId:note.id,expectedRevision:listed[0].revision}},
+  ]};
+  const applied=await probeTool('cuigengji_context','context.commitBatch',revision);
+  assert.equal(applied.result.items[1].resolved,true);
+  assert.deepEqual((await probeTool('cuigengji_context','context.commitBatch',revision)).result,applied.result);
+  edited=edited.replace('脚步声','守夜人的脚步声');
+  await expect(prose).toHaveValue(edited,{timeout:15000});
+  report.checks.push('author inline-commented selection into native DSH QuoteNode chip and removed it; atomic revision and editor sync verified');
   await workbench.getByRole('button',{name:'规划',exact:true}).click();await expect(workbench.getByRole('button',{name:'灯塔来信',exact:true})).toBeVisible();
   const scene=(await rpc('planning.list',{novelId})).items.find(node=>node.title==='灯塔来信');
   await rpc('planning.apply',{novelId,requestId:crypto.randomUUID(),operations:[{op:'node.update',id:scene.id,expectedRevision:scene.revision,value:{content:'修订后的灯塔来信规划。'}}]});
@@ -149,25 +187,77 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
     await workbench.getByRole('button',{name:'‹ 返回设定',exact:true}).click();
   }
   report.checks.push('real DSH character/world editors: 65 Enter lines, background polling, caret/scroll and saved content');
-  await workbench.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'AI与写作');await page.getByRole('button',{name:'创作记忆',exact:true}).click();
-  const creativeText='## 第一卷视角\n\n读者跟着徒弟一起作判断。';
-  await workbench.getByRole('button',{name:'全文编辑',exact:true}).click();
-  await workbench.getByRole('textbox',{name:'创作记忆正文'}).fill(creativeText);
-  await workbench.getByRole('button',{name:'保存记忆',exact:true}).click();
-  await expect(workbench.getByRole('button',{name:'保存记忆',exact:true})).toBeDisabled();
-  await workbench.getByRole('button',{name:'完成编辑',exact:true}).click();
-  await expect.poll(async()=>(await rpc('creativeMemory.read',{novelId,full:true})).content).toBe(creativeText);
-  await expect(workbench.getByRole('heading',{name:'第一卷视角',level:2})).toBeVisible();
+  await workbench.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'数据与存储');
+  await expect(page.getByLabel('正文自动保存',{exact:true})).toBeVisible();
+  await selectSettingsCategory(page,'编辑与外观');
+  await expect(page.getByLabel('正文自动保存',{exact:true})).toHaveCount(0);
+  await selectSettingsCategory(page,'AI与写作');await page.getByRole('button',{name:'创作记忆',exact:true}).click();
+  const creativeTitle='第一卷视角',creativeBody='1. **严守人物知情边界**：读者跟着徒弟一起作判断。';
+  const memoryPage=workbench.getByRole('region',{name:'创作记忆',exact:true});
+  await memoryPage.getByRole('button',{name:'＋ 开始书写',exact:true}).click();
+  await memoryPage.getByLabel('第 1 节标题').fill(creativeTitle);
+  await memoryPage.getByLabel('第 1 节标题').press('Enter');
+  const rich=memoryPage.locator('.memo-body');
+  await rich.evaluate((el,text)=>{
+    const data=new DataTransfer();data.setData('text/plain',text);
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  },creativeBody);
+  await expect(rich.locator('ol li strong')).toHaveText('严守人物知情边界');
+  await expect(rich).not.toContainText('**');
+  const saveDocument=memoryPage.getByRole('button',{name:'保存',exact:true});
+  await saveDocument.click();
+  await expect(saveDocument).toBeDisabled();
+  await expect(memoryPage.locator('.memo-bar [role=status]')).toContainText('已保存');
+  await expect(memoryPage.locator('.memo-section')).toHaveAttribute('data-paused','false');
+  const savedMemory=await rpc('creativeMemory.read',{novelId,view:'full'});
+  assert.equal(savedMemory.items.length,1);
+  const [savedItem]=savedMemory.items;
+  assert.ok(savedItem.id);
+  assert.deepEqual([savedItem.title,savedItem.content,savedItem.enabled],[creativeTitle,creativeBody,true]);
+  assert.equal(savedMemory.effective.text,'【'+creativeTitle+'】\n'+creativeBody);
+  assert.equal((await rpc('creativeMemory.read',{novelId,full:true})).content,'## '+creativeTitle+'\n\n'+creativeBody);
+  await expect(memoryPage.locator('.ProseMirror')).toHaveCount(0);
+  await expect(rich.locator('ol li strong')).toHaveText('严守人物知情边界');
+  await expect(rich).not.toContainText('**');
+  await rich.locator('strong').click();
+  await expect(memoryPage.locator('.ProseMirror')).toBeFocused();
+  await page.keyboard.insertText('的');
+  await expect(rich).not.toContainText('**');
+  await expect(rich.locator('strong')).toHaveText('严守人物的知情边界');
+  await saveDocument.click();
+  await expect(memoryPage.locator('.memo-bar [role=status]')).toContainText('已保存');
+  await expect(saveDocument).toBeDisabled();
+  const editedMemory=await rpc('creativeMemory.read',{novelId,view:'full'});
+  const editedBody=creativeBody.replace('人物知情','人物的知情');
+  assert.equal(editedMemory.items[0].content,editedBody);
+  await memoryPage.getByLabel('创作记忆更多操作').click();
+  await memoryPage.getByRole('button',{name:'查看 AI 收到的内容',exact:true}).click();
+  const memoryPreview=page.getByRole('dialog',{name:'查看 AI 收到的内容',exact:true});
+  await expect(memoryPreview.locator('pre')).toHaveText(editedMemory.effective.text);
+  await memoryPreview.getByRole('button',{name:'关闭查看 AI 收到的内容',exact:true}).click();
+  report.checks.push('data settings, document creative memory creation, enabled state, saved projection and effective AI preview');
   await page.getByRole('button',{name:'作品首页',exact:true}).click();await workbench.getByRole('button',{name:'导出《雾港 · 新宿主兼容验收》',exact:true}).click();await expect(workbench.getByRole('heading',{name:'导入 / 导出',exact:true})).toBeVisible();await expect(workbench.getByRole('button',{name:'下载文件',exact:true})).toBeEnabled();
   report.checks.push('planning canvas, character/world settings, presets, transfer');
-  const probeTool=async(name,action,args={})=>{
-    const response=await page.request.post(new URL('/api/isolated-cuigengji-probe',url).href,{headers:{origin:new URL(url).origin},data:{sessionId,name,action,args}});assert.equal(response.status(),200);return response.json();
-  };
   await probeTool('cuigengji_project','novel.focus',{novelId});
   const handoff=await probeTool('cuigengji_project','novel.handoff');assert.equal(handoff.result.novel.id,novelId);assert.equal(handoff.skills.length,7);assert.ok(handoff.skills.includes('cuigengji-variables'));
-  assert.equal(handoff.result.creativeMemory.headings[0].title,'第一卷视角');
-  const creative=(await probeTool('cuigengji_context','creativeMemory.read',{section:0})).result;
-  await probeTool('cuigengji_context','creativeMemory.update',{expectedRevision:creative.revision,expectedHash:creative.contentHash,patch:{oldText:'第一卷视角',newText:'开篇视角'},requestId:crypto.randomUUID()});
+  assert.equal(handoff.result.creativeMemory.headings[0].title,creativeTitle);
+  const readMemory=async args=>(await probeTool('cuigengji_context','creativeMemory.read',args)).result;
+  const creative=await readMemory({view:'item',itemId:savedItem.id});
+  assert.equal(creative.content,editedBody);
+  assert.equal(creative.contentHash,editedMemory.contentHash);
+  const nextTitle='开篇视角',nextText='【'+nextTitle+'】\n'+editedBody;
+  const updatedMemory=(await probeTool('cuigengji_context','creativeMemory.update',{
+    expectedRevision:creative.revision,expectedHash:creative.contentHash,requestId:crypto.randomUUID(),
+    reason:'作者要求将第一卷视角改名为开篇视角',operations:[{op:'update',itemId:savedItem.id,title:nextTitle}],
+  })).result;
+  assert.equal(updatedMemory.changed,true);
+  assert.equal(updatedMemory.revision,creative.revision+1);
+  const effective=await readMemory({view:'effective'});
+  assert.equal(effective.text,nextText);
+  assert.equal(effective.included[0].id,savedItem.id);
+  assert.equal(effective.effectiveHash,updatedMemory.effectiveHash);
+  assert.equal((await probeTool('cuigengji_project','novel.handoff')).result.creativeMemory.headings[0].title,nextTitle);
+  report.checks.push('DSH handoff and versioned single-memory rename preserve identity and update effective content');
   const memory=await probeTool('cuigengji_memory','graph.list');assert.ok(memory.result.some(node=>node.name==='林岚'));
   const planning=await probeTool('cuigengji_plan','planning.list');assert.equal(planning.result.items[0].title,'灯塔来信');
   const cards=memory.result.slice(0,2);
@@ -211,8 +301,22 @@ export function apply(ctx){ctx.connection.fetch.register({path:'/api/isolated-cu
     assert.equal(externalBatch[0].content,edited);
     assert.deepEqual(externalBatch.filter(item=>item.kind==='setting').map(item=>item.revision),savedEdits.items.map(item=>item.revision));
     assert.equal((await readerClient.callTool({name:'cuigengji_graph_updateMany',arguments:batchEdits})).structuredContent.error.code,'READ_ONLY');
-    assert.equal((await query('cuigengji_guidance_read',{novelId,section:'all'})).preset.enabled,false);
-    assert.equal((await query('cuigengji_creativeMemory_read',{novelId,section:0})).title,'开篇视角');
+    const allGuidance=await query('cuigengji_guidance_read',{novelId,section:'all'});
+    assert.equal(allGuidance.preset.enabled,false);
+    const externalSection=await query('cuigengji_creativeMemory_read',{novelId,section:0});
+    assert.equal(externalSection.title,nextTitle);
+    assert.equal(externalSection.content,'## '+nextTitle+'\n\n'+editedBody);
+    for(const received of [
+      await query('cuigengji_creativeMemory_read',{novelId,view:'effective'}),
+      (await query('cuigengji_guidance_read',{novelId,section:'creativeMemory'})).effectiveMemory,
+      (await query('cuigengji_novel_handoff',{novelId})).effectiveMemory,
+      allGuidance.effectiveMemory,
+    ]){
+      assert.equal(received.text,nextText);
+      assert.equal(received.effectiveHash,effective.effectiveHash);
+      assert.equal(received.included[0].id,savedItem.id);
+    }
+    report.checks.push('external MCP memory, guidance and handoff agree after rename and override the enabled legacy preset');
     assert.equal((await readerClient.callTool({name:'cuigengji_creativeMemory_update',arguments:{novelId,content:''}})).structuredContent.error.code,'READ_ONLY');
     const denied=await readerClient.callTool({name:'cuigengji_chapter_delete',arguments:{novelId,chapterId:chapter.id,confirm:true}});
     assert.equal(denied.structuredContent.error.code,'READ_ONLY');

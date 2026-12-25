@@ -10,7 +10,7 @@ const labels = { works: "\u50AC\u66F4\u59EC\u4F5C\u54C1\u5907\u4EFD", chapters: 
 const fileTitle = (name) => name.replace(/^.*[\\/]/, "").replace(/\.(json|png|md|txt)$/i, "").slice(0, 200) || "\u5BFC\u5165\u5185\u5BB9";
 const hasActiveSettings = (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0;
 const hasActiveChapters = (n) => Object.values(n.chapters).some((c) => !c.deleted);
-const hasCreativeMemoryOrPreset = (n) => Boolean(n.preset) || typeof n.creativeMemory === "string" && n.creativeMemory.trim().length > 0;
+const hasCreativeMemoryOrPreset = (n) => Boolean(n.preset) || n.memoryCollection?.items.length || typeof n.creativeMemory === "string" && n.creativeMemory.trim().length > 0;
 const hasPlanningContent = (n) => Boolean(n.planning || n.plan);
 function recognize(file, options = {}) {
   if (!object(options) || options.intent !== void 0 && (typeof options.intent !== "string" || !VALID_INTENTS.has(options.intent))) fail("\u5BFC\u5165\u610F\u56FE\u65E0\u6548");
@@ -109,7 +109,7 @@ function promptPreset(raw, options, title) {
   const selected = options.orderId ?? String((orders.find((o) => String(o.character_id) === "100001") || orders[0])?.character_id ?? "");
   const value = Array.isArray(raw.blocks) ? { ...validatePreset(raw), enabled: false } : importPreset(raw, selected || void 0);
   const n = newNovel(title || String(raw.name), `import-${fingerprint}`);
-  n.preset = { ...value, revision: 1 };
+  n.preset = { ...value, enabled: options.intent === "creativeMemory" && raw.enabled !== false && (!object(raw.data) || raw.data.enabled !== false) && (!Array.isArray(raw.blocks) || raw.enabled === true), revision: 1 };
   return {
     fingerprint,
     label: "\u63D0\u793A\u8BCD\u9884\u8BBE",

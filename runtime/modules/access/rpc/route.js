@@ -31,6 +31,7 @@ function registerRpcRoute(ctx, services) {
       return Response.json({ type: "server-response", rpcId, result });
     }
   });
+  return dispatchRpc;
 }
 export {
   RPC_ENDPOINT,

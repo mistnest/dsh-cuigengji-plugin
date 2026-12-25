@@ -1,221 +1,305 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { Store } from '../src/composition/store.ts';
-import { WorkData } from '../src/modules/library/archives/workspace-archive.ts';
-import { bookPath, fileId, pageKey, storedChapterFile, storedSettingFile, storedPageFile } from '../src/modules/library/records/project-layout.ts';
-import { storageSnapshot } from './helpers/storage-snapshot.js';
+import {mkdtemp, mkdir, readFile, writeFile, readdir, rm, stat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, dirname} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {Store} from '../src/composition/store.ts';
+import {FileTransaction} from '../src/modules/library/transactions/file-transaction.ts';
+import {bookPath, fileId, splitWorkspace, readableFileName, validManagedFileName, namedChapterFiles, managedFileKey, storedChapterFile, storedSettingFile, storedPageFile} from '../src/modules/library/records/project-layout.ts';
+import {storageSnapshot} from './helpers/storage-snapshot.js';
 
-async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'cuigengji-project-storage-'));
-  t.after(() => rm(root, {recursive:true, force:true}));
-  const store = new Store(root), actor = {kind:'human', sessionId:'storage-author'};
-  const novel = await store.dispatch('novel.create', {title:'小说项目'}, actor);
-  await store.dispatch('binding.set', {novelId:novel.id}, actor);
-  const run = (action, args={}) => store.dispatch(action, {novelId:novel.id, ...args}, actor);
-  const chapter = await run('chapter.create', {title:'原稿',content:'雨落在旧书铺的门前。'});
-  const otherChapter = await run('chapter.create', {title:'其他章节',content:'这一章要保持原样。'});
-  const memory = await run('graph.create', {type:'character_card',name:'店主',summary:'经营旧书铺',content:'她经营旧书铺，保存账册。',status:'active',factType:'fact',sources:[{chapterId:chapter.id,revision:chapter.revision}]});
-  const otherMemory = await run('graph.create', {type:'world_entry',name:'旧城',content:'旧城的钟声仍在。'});
-  const initial = await run('planning.apply', {requestId:randomUUID(), operations:[
-    {op:'node.create',ref:'main',value:{title:'发现账册',content:'主线原文需要完整保留。'}},
-    {op:'page.create',ref:'page',value:{name:'决战推演',summary:'局部工作台'}},
-    {op:'node.create',ref:'scene',value:{pageId:'page',title:'夜间潜入',content:'专页的原文也需要保留。'}},
-    {op:'decoration.create',ref:'note',value:{pageId:'page',title:'待讨论',content:'谁会首先发现入侵？'}},
-  ]});
-  const directories=JSON.parse(await readFile(join(root,'library.json'),'utf8')).directories, base=bookPath(novel.id,directories);
-  const chapters=JSON.parse(await readFile(join(root,base,'chapters','index.json'),'utf8')), nodes=JSON.parse(await readFile(join(root,base,'settings','index.json'),'utf8')), planning=JSON.parse(await readFile(join(root,base,'planning','index.json'),'utf8'));
-  const paths={chapter:storedChapterFile(chapters[chapter.id],chapter.id,5),otherChapter:storedChapterFile(chapters[otherChapter.id],otherChapter.id,5),memory:storedSettingFile(nodes[memory.id],memory.id,5),page:storedPageFile(planning,initial.mapping.page,5),main:storedPageFile(planning,null,5),scene:planning.nodeFiles[initial.mapping.scene],note:planning.decorationFiles[initial.mapping.note]};
-  return {root,store,actor,novel,base,run,chapter,otherChapter,memory,otherMemory,initial,paths};
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {validManagedPath, treeChapterFiles} from '../src/modules/library/records/tree-layout.ts';
+
+// bom storage
+{
+  async function temporary(t) {
+    const parent = await mkdtemp(join(tmpdir(), 'cuigengji-bom-')), root = join(parent, '文本库');
+    await mkdir(root);
+    t.after(() => rm(parent, {recursive:true, force:true}));
+    return root;
+  }
+
+  async function fixture(t) {
+    const root = await temporary(t), store = new Store(root), actor = {kind:'human', sessionId:'bom-author'};
+    const novel = await store.dispatch('novel.create', {title:'书名（2）'}, actor);
+    const run = (action, args={}) => store.dispatch(action, {novelId:novel.id, ...args}, actor);
+    await run('binding.set');
+    const chapter = await run('chapter.create', {title:'第一章', content:'雨后的街道。'});
+    await run('chapter.update', {chapterId:chapter.id, expectedRevision:chapter.revision, content:'雨后\uFEFF的街道。'});
+    const node = await run('graph.create', {type:'character_card', name:'林岚', content:'守夜人。'});
+    await run('graph.update', {nodeId:node.id, expectedRevision:node.revision, content:'守夜人，保留旧账册。'});
+    await run('preset.set', {expectedRevision:0, preset:{name:'作者文风', enabled:true, blocks:[{identifier:'style', name:'叙事', role:'system', enabled:true, content:'短句。\uFEFF保留这个正文字符。'}]}});
+    const plan = await run('planning.apply', {requestId:randomUUID(), operations:[{op:'node.create', ref:'scene', value:{title:'来信', content:'收到一封旧信。'}}]});
+    const library = JSON.parse(await readFile(join(root, 'library.json'), 'utf8'));
+    return {root, store, actor, novel, chapter, node, plan, base:`novels/${library.directories[novel.id]}`, run};
+  }
+
+  async function jsonFiles(root, path='') {
+    const result = new Map();
+    for (const entry of await readdir(join(root, path), {withFileTypes:true})) {
+      const child = path ? `${path}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) for (const pair of await jsonFiles(root, child)) result.set(...pair);
+      else if (entry.isFile() && entry.name.endsWith('.json')) result.set(child, await readFile(join(root, child), 'utf8'));
+    }
+    return result;
+  }
+
+  test('all partitioned JSON files accept a Windows UTF-8 BOM without changing read bytes or body characters', async t => {
+    const {root, store, novel, chapter, node, plan, base, actor} = await fixture(t);
+    const before = await store.readStoredWorkspace(), files = await jsonFiles(root);
+    for (const [path, text] of files) await writeFile(join(root, path), '\uFEFF'+text);
+    const saved = await jsonFiles(root), reopened = new Store(root);
+    assert.deepEqual(await reopened.readStoredWorkspace(), before);
+    const read = (action, args={}) => reopened.dispatch(action, {novelId:novel.id, ...args}, actor);
+    assert.match((await read('preset.read')).content, /。\uFEFF保留/);
+    assert.equal((await read('chapter.get', {chapterId:chapter.id})).content, '雨后\uFEFF的街道。');
+    assert.equal((await read('graph.get', {nodeId:node.id})).content, '守夜人，保留旧账册。');
+    assert.equal((await read('planning.get', {nodeId:plan.mapping.scene})).node.content, '收到一封旧信。');
+    assert.deepEqual(await jsonFiles(root), saved, 'reads preserve original BOM bytes for hashes and backups');
+    const preset = await read('preset.get');
+    await read('preset.set', {expectedRevision:preset.revision, preset:{...preset, name:'新文风'}});
+    assert.equal(await readFile(join(root, base, 'preset.json'), 'utf8').then(text=>text.charCodeAt(0)), 123, 'changed JSON uses normal UTF-8');
+    const current = await read('novel.get');
+    await read('novel.update', {expectedRevision:current.revision, title:'改名后的书'});
+    assert.equal((await read('chapter.get', {chapterId:chapter.id})).content, '雨后\uFEFF的街道。');
+  });
+
+  test('interrupted transactions accept BOM journals and payloads while verifying their original byte hashes', async t => {
+    const root = await temporary(t), transaction = new FileTransaction(root), original = '{"old":true}', content = '\uFEFF{"saved":"正文"}';
+    await writeFile(join(root, 'library.json'), original);
+    transaction.applyEntry = async () => {throw new Error('模拟写入前中断');};
+    await assert.rejects(transaction.commit(new Map([['library.json', content]])), /模拟写入前中断/);
+    const journalPath = join(root, 'transaction.pending.json'), text = await readFile(journalPath, 'utf8'), journal = JSON.parse(text);
+    await writeFile(journalPath, '\uFEFF'+text);
+    const stage = join(root, journal.entries[0].stage);
+    await writeFile(stage, content.slice(1));
+    await assert.rejects(new FileTransaction(root).recover(), {code:'CORRUPT_STORE'});
+    assert.equal(await readFile(join(root, 'library.json'), 'utf8'), original, 'removing a BOM must not bypass staged-content integrity');
+    await writeFile(stage, content);
+    await new FileTransaction(root).recover();
+    assert.equal(await readFile(join(root, 'library.json'), 'utf8'), content);
+    await assert.rejects(stat(journalPath), {code:'ENOENT'});
+  });
+
+  test('truncated or doubled-BOM JSON remains an explicit error instead of an empty replacement', async t => {
+    const {root, store, base, novel, actor} = await fixture(t), path = join(root, base, 'preset.json');
+    for (const damaged of ['\uFEFF{"broken":', '\uFEFF\uFEFF{}']) {
+      await writeFile(path, damaged);
+      await assert.rejects(store.dispatch('preset.read', {novelId:novel.id}, actor), {code:'CORRUPT_STORE'});
+      assert.equal(await readFile(path, 'utf8'), damaged);
+    }
+  });
 }
 
-test('legacy migration preserves complete workspace, request cache and exact source backup',async t=>{
-  const {root,store,actor,novel,run,initial}=await fixture(t);
-  await run('preset.set',{expectedRevision:0,preset:{name:'作者文风',enabled:true,blocks:[{identifier:'style',name:'文风',content:'短句，少解释。',role:'system',enabled:true}],raw:{imported:'原始预设'}}});
-  await run('chapter.create',{title:'重试测试',content:'不要重复创建。',requestId:'cached-create'});
-  const state=await store.load(),original=JSON.stringify(state),legacy=join(root,'legacy');
-  await mkdir(legacy);await writeFile(join(legacy,'store.json'),original);
-  const migrated=new Store(legacy);
-  assert.equal((await migrated.dispatch('novel.list'))[0].id,novel.id);
-  assert.deepEqual(await migrated.load(),state);
-  assert.equal(await readFile(join(legacy,'store.json'),'utf8'),original);
-  const backups=await readdir(join(legacy,'backups'));
-  assert.equal(backups.length,1);
-  assert.equal(await readFile(join(legacy,'backups',backups[0],'store.json'),'utf8'),original);
-  const result=await migrated.dispatch('chapter.create',{novelId:novel.id,title:'重试测试',content:'不要重复创建。',requestId:'cached-create'},actor);
-  assert.equal((await migrated.dispatch('chapter.list',{novelId:novel.id})).filter(chapter=>chapter.id===result.id).length,1);
-  assert.equal((await migrated.dispatch('planning.get',{novelId:novel.id,nodeId:initial.mapping.scene})).node.content,'专页的原文也需要保留。');
-  assert.equal((await readdir(join(legacy,'backups'))).length,1,'migration runs once');
-  const backup=await new WorkData(migrated).export(),destination=new Store(join(root,'restored'));
-  await new WorkData(destination).import(backup);
-  assert.deepEqual(await destination.load(),state);
-});
-
-test('indexes and targeted reads never open unrelated prose, settings, pages or histories',async t=>{
-  const {store,run,novel,base,chapter,memory,initial,paths}=await fixture(t),reads=[];
-  const read=store.readText.bind(store);store.readText=async path=>{reads.push(path);return read(path);};
-  for(const action of ['binding.get','preset.read','novel.handoff','chapter.list','planning.pages','planning.list','graph.list']) {
-    reads.length=0;await run(action);
-    assert.ok(reads.every(path=>!/^novels\/[^/]+\/(chapters\/|settings\/entries\/|planning\/|history\/)/.test(path)||path.endsWith('/index.json')||path.endsWith('/planning/groups.json')),`${action} must use metadata only`);
+// core
+{
+  async function fixture(t) {
+    const root = await mkdtemp(join(tmpdir(), 'cuigengji-core-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = new Store(root);
+    const novel = await store.dispatch('novel.create', { title: '夜间来客' });
+    const human = { kind: 'human', sessionId: 'author' };
+    const agent = { kind: 'agent', sessionId: 'writer' };
+    await store.dispatch('binding.set', { novelId: novel.id }, human);
+    await store.dispatch('binding.set', { novelId: novel.id }, agent);
+    const run = (action, args = {}, actor = human) => store.dispatch(action, args, actor);
+    return { root, store, novel, human, agent, run };
   }
-  reads.length=0;assert.equal((await run('chapter.get',{chapterId:chapter.id})).content,'雨落在旧书铺的门前。');
-  assert.deepEqual(reads.filter(path=>/^novels\/[^/]+\/chapters\/(?!index)/.test(path)),[`${base}/chapters/${paths.chapter}`]);
-  assert.ok(reads.every(path=>!path.includes('/history/')));
-  reads.length=0;assert.equal((await run('graph.get',{nodeId:memory.id})).content,'她经营旧书铺，保存账册。');
-  assert.deepEqual(reads.filter(path=>path.includes('/settings/entries/')),[`${base}/settings/entries/${paths.memory}`]);
-  reads.length=0;assert.equal((await run('planning.get',{nodeId:initial.mapping.scene})).node.content,'专页的原文也需要保留。');
-  assert.deepEqual(reads.filter(path=>/^novels\/[^/]+\/planning\/(?!index)/.test(path)).sort(),[`${base}/planning/${paths.page}`,`${base}/planning/${paths.scene}`,`${base}/planning/${paths.note}`].sort());
-  assert.ok(reads.every(path=>!path.includes('/history/')));
-});
 
-test('setting history is opt-in, restorable and stored separately from the current entry',async t=>{
-  const {root,run,memory,base,paths,novel}=await fixture(t);
-  const current=await run('graph.get',{nodeId:memory.id});
-  assert.equal(current.content,'她经营旧书铺，保存账册。');
-  assert.equal('versions' in current,false);
+  test('request IDs prevent duplicate creation and reject reuse for different payloads', async t => {
+    const { run } = await fixture(t);
+    const args = { title: '第一章', content: '正文', requestId: 'new-chapter-1' };
+    const first = await run('chapter.create', args);
+    assert.deepEqual(await run('chapter.create', args), first);
+    assert.equal((await run('chapter.list')).length, 1);
+    await assert.rejects(run('chapter.create', { ...args, title: '不同' }), { code: 'REQUEST_ID_REUSED' });
+  });
 
-  const summary=await run('graph.history',{nodeId:memory.id});
-  assert.deepEqual(summary.map(item=>item.revision),[1]);
-  assert.equal('content' in summary[0],false);
+  test('simultaneous stale revisions produce one winner without overwriting it', async t => {
+    const { run, root, novel } = await fixture(t);
+    const ch = await run('chapter.create', { title: '一', content: '原稿' });
+    const second = new Store(root);
+    const results = await Promise.allSettled([
+      run('chapter.update', { chapterId: ch.id, expectedRevision: 1, content: '作者改稿' }),
+      second.dispatch('chapter.update', { novelId: novel.id, chapterId: ch.id, expectedRevision: 1, content: 'Agent 改稿' }),
+    ]);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(results.find(r => r.status === 'rejected').reason.code, 'CONFLICT');
+    assert.equal((await run('chapter.history', { chapterId: ch.id })).length, 2);
+  });
+}
 
-  const updated=await run('graph.update',{nodeId:memory.id,expectedRevision:current.revision,content:'她经营旧书铺，也替街坊保管失物。',reason:'补充人物当前行动'});
-  assert.equal(updated.revision,2);
-  assert.equal('versions' in updated,false);
-  const all=await Promise.all([1,2].map(revision=>run('graph.history',{nodeId:memory.id,revision,includeContent:true}).then(items=>items[0])));
-  assert.deepEqual(all.map(item=>item.revision),[1,2]);
-  assert.equal(all[0].content,'她经营旧书铺，保存账册。');
-  assert.equal(all[1].content,'她经营旧书铺，也替街坊保管失物。');
-  assert.equal('content' in (await run('graph.list',{query:'店主'}))[0],false);
+// project storage
+{
+  async function fixture(t) {
+    const root = await mkdtemp(join(tmpdir(), 'cuigengji-project-storage-'));
+    t.after(() => rm(root, {recursive:true, force:true}));
+    const store = new Store(root), actor = {kind:'human', sessionId:'storage-author'};
+    const novel = await store.dispatch('novel.create', {title:'小说项目'}, actor);
+    await store.dispatch('binding.set', {novelId:novel.id}, actor);
+    const run = (action, args={}) => store.dispatch(action, {novelId:novel.id, ...args}, actor);
+    const chapter = await run('chapter.create', {title:'原稿',content:'雨落在旧书铺的门前。'});
+    const otherChapter = await run('chapter.create', {title:'其他章节',content:'这一章要保持原样。'});
+    const memory = await run('graph.create', {type:'character_card',name:'店主',summary:'经营旧书铺',content:'她经营旧书铺，保存账册。',status:'active',factType:'fact',sources:[{chapterId:chapter.id,revision:chapter.revision}]});
+    const otherMemory = await run('graph.create', {type:'world_entry',name:'旧城',content:'旧城的钟声仍在。'});
+    const initial = await run('planning.apply', {requestId:randomUUID(), operations:[
+      {op:'node.create',ref:'main',value:{title:'发现账册',content:'主线原文需要完整保留。'}},
+      {op:'page.create',ref:'page',value:{name:'决战推演',summary:'局部工作台'}},
+      {op:'node.create',ref:'scene',value:{pageId:'page',title:'夜间潜入',content:'专页的原文也需要保留。'}},
+      {op:'decoration.create',ref:'note',value:{pageId:'page',title:'待讨论',content:'谁会首先发现入侵？'}},
+    ]});
+    const directories=JSON.parse(await readFile(join(root,'library.json'),'utf8')).directories, base=bookPath(novel.id,directories);
+    const chapters=JSON.parse(await readFile(join(root,base,'chapters','index.json'),'utf8')), nodes=JSON.parse(await readFile(join(root,base,'settings','index.json'),'utf8')), planning=JSON.parse(await readFile(join(root,base,'planning','index.json'),'utf8'));
+    const paths={chapter:storedChapterFile(chapters[chapter.id],chapter.id,5),otherChapter:storedChapterFile(chapters[otherChapter.id],otherChapter.id,5),memory:storedSettingFile(nodes[memory.id],memory.id,5),page:storedPageFile(planning,initial.mapping.page,5),main:storedPageFile(planning,null,5),scene:planning.nodeFiles[initial.mapping.scene],note:planning.decorationFiles[initial.mapping.note]};
+    return {root,store,actor,novel,base,run,chapter,otherChapter,memory,otherMemory,initial,paths};
+  }
 
-  const historyPath=join(root,base,'history','settings',`${fileId(memory.id)}.json`);
-  const stored=JSON.parse(await readFile(historyPath,'utf8'));
-  assert.deepEqual(stored.map(item=>item.revision),[1,2]);
-  assert.equal(JSON.parse(await readFile(join(root,base,'settings','entries',paths.memory),'utf8')).content,'她经营旧书铺，也替街坊保管失物。');
+  test('indexes and targeted reads never open unrelated prose, settings, pages or histories',async t=>{
+    const {store,run,novel,base,chapter,memory,initial,paths}=await fixture(t),reads=[];
+    const read=store.readText.bind(store);store.readText=async path=>{reads.push(path);return read(path);};
+    for(const action of ['binding.get','preset.read','novel.handoff','chapter.list','planning.pages','planning.list','graph.list']) {
+      reads.length=0;await run(action);
+      assert.ok(reads.every(path=>!/^novels\/[^/]+\/(chapters\/|settings\/entries\/|planning\/|history\/)/.test(path)||path.endsWith('/index.json')||path.endsWith('/planning/groups.json')),`${action} must use metadata only`);
+    }
+    reads.length=0;assert.equal((await run('chapter.get',{chapterId:chapter.id})).content,'雨落在旧书铺的门前。');
+    assert.deepEqual(reads.filter(path=>/^novels\/[^/]+\/chapters\/(?!index)/.test(path)),[`${base}/chapters/${paths.chapter}`]);
+    assert.ok(reads.every(path=>!path.includes('/history/')));
+    reads.length=0;assert.equal((await run('graph.get',{nodeId:memory.id})).content,'她经营旧书铺，保存账册。');
+    assert.deepEqual(reads.filter(path=>path.includes('/settings/entries/')),[`${base}/settings/entries/${paths.memory}`]);
+    reads.length=0;assert.equal((await run('planning.get',{nodeId:initial.mapping.scene})).node.content,'专页的原文也需要保留。');
+    assert.deepEqual(reads.filter(path=>/^novels\/[^/]+\/planning\/(?!index)/.test(path)).sort(),[`${base}/planning/${paths.page}`,`${base}/planning/${paths.scene}`,`${base}/planning/${paths.note}`].sort());
+    assert.ok(reads.every(path=>!path.includes('/history/')));
+  });
 
-  const restored=await run('graph.restore',{nodeId:memory.id,expectedRevision:2,targetRevision:1,reason:'作者确认恢复旧设定'});
-  assert.equal(restored.revision,3);
-  assert.equal((await run('graph.get',{nodeId:memory.id})).content,'她经营旧书铺，保存账册。');
-  assert.deepEqual((await run('graph.history',{nodeId:memory.id})).map(item=>item.revision),[1,2,3]);
+  test('interrupted multi-file commit recovers prose, affected setting and retry identity together',async t=>{
+    const {root,store,novel,actor,run,chapter,memory}=await fixture(t);
+    const apply=store.transaction.applyEntry.bind(store.transaction);let count=0;
+    store.transaction.applyEntry=async(entry,content)=>{await apply(entry,content);if(++count===1)throw new Error('模拟进程在提交中退出');};
+    const args={novelId:novel.id,chapterId:chapter.id,expectedRevision:chapter.revision,content:'提交后的完整新正文。',requestId:'interrupted-save'};
+    await assert.rejects(store.dispatch('chapter.update',args,actor),/退出/);
+    assert.ok(await stat(join(root,'transaction.pending.json')));
+    const recovered=new Store(root),result=await recovered.dispatch('chapter.update',args,actor);
+    assert.equal(result.revision,chapter.revision+1);
+    assert.equal((await recovered.dispatch('chapter.get',{novelId:novel.id,chapterId:chapter.id})).content,args.content);
+    const setting=await recovered.dispatch('graph.get',{novelId:novel.id,nodeId:memory.id});
+    assert.equal(setting.status,'active');assert.equal(setting.content,'她经营旧书铺，保存账册。');
+    assert.equal((await recovered.dispatch('chapter.history',{novelId:novel.id,chapterId:chapter.id})).length,2,'retry must not create another version');
+    await assert.rejects(stat(join(root,'transaction.pending.json')),{code:'ENOENT'});
+  });
 
-  // A legacy baseline remains virtual until the next real edit.
-  const indexPath=join(root,base,'settings','index.json'),index=JSON.parse(await readFile(indexPath,'utf8'));
-  delete index[memory.id].versions; await writeFile(indexPath,JSON.stringify(index));
-  await rm(historyPath,{force:true});
-  const legacy=new Store(root),legacyHistory=await legacy.dispatch('graph.history',{novelId:novel.id,nodeId:memory.id}, {kind:'human',sessionId:'legacy-reader'});
-  assert.deepEqual(legacyHistory.map(item=>item.revision),[3]);
-  await assert.rejects(stat(historyPath),{code:'ENOENT'});
-  assert.equal(JSON.parse(await readFile(indexPath,'utf8'))[memory.id].versions,undefined);
-});
+  test('corrupt or escaping transaction payloads fail before any further destination writes',async t=>{
+    const {root,store,run,chapter,novel}=await fixture(t),before=await storageSnapshot(root);
+    store.transaction.applyEntry=async()=>{throw new Error('停在首次写入之前');};
+    await assert.rejects(run('chapter.update',{chapterId:chapter.id,expectedRevision:chapter.revision,content:'准备中的新正文。',requestId:'failed-preflight'}),/首次写入/);
+    const journalPath=join(root,'transaction.pending.json'),journalText=await readFile(journalPath,'utf8'),journal=JSON.parse(journalText);
+    const stagePath=join(root,journal.entries[0].stage),stageText=await readFile(stagePath,'utf8');
+    await writeFile(stagePath,'损坏的暂存内容');
+    await assert.rejects(new Store(root).dispatch('novel.list'),{code:'CORRUPT_STORE'});
+    assert.equal(await storageSnapshot(root),before);
+    await writeFile(stagePath,stageText);journal.entries[0].path='../escape.json';await writeFile(journalPath,JSON.stringify(journal));
+    await assert.rejects(new Store(root).dispatch('novel.list'),{code:'CORRUPT_STORE'});
+    assert.equal(await storageSnapshot(root),before);
+    await writeFile(journalPath,journalText);
+    assert.equal((await new Store(root).dispatch('chapter.get',{novelId:novel.id,chapterId:chapter.id})).content,'准备中的新正文。');
+  });
+}
 
-test('page changes and chapter autosave leave unrelated durable files untouched',async t=>{
-  const {root,store,run,novel,base,chapter,otherChapter,memory,initial,paths}=await fixture(t),writes=[];
-  const commit=store.transaction.commit.bind(store.transaction);store.transaction.commit=async changes=>{writes.push(...changes.keys());return commit(changes);};
-  const main=`${base}/planning/${paths.main}`,other=`${base}/chapters/${paths.otherChapter}`;
-  const mainTime=(await stat(join(root,main))).mtimeMs,otherTime=(await stat(join(root,other))).mtimeMs;
-  writes.length=0;
-  await run('planning.apply',{requestId:randomUUID(),operations:[{op:'node.update',id:initial.mapping.scene,expectedRevision:1,value:{position:{x:-240,y:300}}}]});
-  assert.ok(writes.includes(`${base}/planning/${paths.scene}`));
-  assert.ok(!writes.includes(main));assert.equal((await stat(join(root,main))).mtimeMs,mainTime);
-  writes.length=0;
-  await run('chapter.update',{chapterId:chapter.id,expectedRevision:chapter.revision,content:'雨停了，店主走出书铺。'});
-  assert.ok(writes.includes(`${base}/chapters/${paths.chapter}`));
-  assert.ok(writes.includes(`${base}/settings/entries/${paths.memory}`),'source changes persist affected setting metadata with intact body');
-  assert.ok(!writes.includes(other));assert.equal((await stat(join(root,other))).mtimeMs,otherTime);
-  assert.ok(writes.every(path=>!path.includes('/planning/')&&!path.includes('/history/planning/')));
-  assert.equal((await run('graph.get',{nodeId:memory.id})).content,'她经营旧书铺，保存账册。');
-  assert.equal((await run('graph.get',{nodeId:memory.id})).status,'stale');
-});
+// project file names
+{
+  const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
-test('new scenes, group moves and page migrations retain unhydrated record bodies',async t=>{
-  const {run,initial,memory,otherMemory}=await fixture(t);
-  await run('planning.apply',{requestId:randomUUID(),operations:[{op:'node.create',value:{title:'主线新事件',content:'新增内容。'}}]});
-  assert.equal((await run('planning.get',{nodeId:initial.mapping.main})).node.content,'主线原文需要完整保留。');
-  const group=await run('graph.group.create',{name:'同一阵营'});
-  await run('graph.move',{groupId:group.id,members:[{id:memory.id,expectedRevision:1},{id:otherMemory.id,expectedRevision:1}]});
-  assert.equal((await run('graph.get',{nodeId:memory.id})).content,'她经营旧书铺，保存账册。');
-  await run('graph.group.delete',{groupId:group.id,expectedRevision:group.revision,confirm:true});
-  assert.equal((await run('graph.get',{nodeId:otherMemory.id})).content,'旧城的钟声仍在。');
-  await run('planning.apply',{requestId:randomUUID(),operations:[{op:'node.update',id:initial.mapping.main,expectedRevision:1,value:{pageId:initial.mapping.page}}]});
-  assert.equal((await run('planning.get',{nodeId:initial.mapping.main})).node.content,'主线原文需要完整保留。');
-  assert.equal((await run('planning.get',{nodeId:initial.mapping.scene})).node.content,'专页的原文也需要保留。');
-});
+  async function fixture(t) {
+    const root = await mkdtemp(join(tmpdir(), 'cuigengji-file-names-'));
+    t.after(() => rm(root, {recursive:true, force:true}));
+    const store = new Store(root), actor = {kind:'human', sessionId:'file-name-author'};
+    const novel = await store.dispatch('novel.create', {title:'神人 · 合成测试'}, actor);
+    const run = (action, args={}) => store.dispatch(action, {novelId:novel.id, ...args}, actor);
+    const chapter = await run('chapter.create', {title:'第1章 雨夜来信', content:'正文、换行和版本需要完整保留。\n\n她收到一封信。', requestId:'create-chapter'});
+    await run('chapter.update', {chapterId:chapter.id, expectedRevision:1, content:'第二版正文。\n\n她打开了信。'});
+    const duplicate = await run('chapter.create', {title:chapter.title, content:'同名章节不能覆盖原文。'});
+    const character = await run('graph.create', {type:'character_card', name:'林序', content:'人物全文。', sources:[{chapterId:chapter.id, revision:2}]});
+    const setting = await run('graph.create', {type:'world_entry', name:'雾港/码头', content:'世界设定全文。'});
+    await run('edge.create', {from:character.id, to:setting.id, name:'居住', content:'人物与地点的关系。'});
+    await run('binding.set', {chapterId:chapter.id});
+    const plan = await run('planning.apply', {requestId:'create-plan', operations:[
+      {op:'page.create', ref:'page', value:{name:'码头决战推演'}},
+      {op:'node.create', ref:'main', value:{title:'等待回信', content:'主线全文。'}},
+      {op:'node.create', ref:'scene', value:{pageId:'page', title:'收到警报', content:'规划全文。', chapterRefs:[{chapterId:chapter.id, revision:2}], memoryRefs:[character.id], status:'written'}},
+      {op:'decoration.create', ref:'note', value:{pageId:'page', title:'未决问题', content:'是谁发出的警报？'}},
+    ]});
+    return {root, store, actor, novel, run, chapter, duplicate, character, setting, plan};
+  }
 
-test('interrupted multi-file commit recovers prose, affected setting and retry identity together',async t=>{
-  const {root,store,novel,actor,run,chapter,memory}=await fixture(t);
-  const apply=store.transaction.applyEntry.bind(store.transaction);let count=0;
-  store.transaction.applyEntry=async(entry,content)=>{await apply(entry,content);if(++count===1)throw new Error('模拟进程在提交中退出');};
-  const args={novelId:novel.id,chapterId:chapter.id,expectedRevision:chapter.revision,content:'提交后的完整新正文。',requestId:'interrupted-save'};
-  await assert.rejects(store.dispatch('chapter.update',args,actor),/退出/);
-  assert.ok(await stat(join(root,'transaction.pending.json')));
-  const recovered=new Store(root),result=await recovered.dispatch('chapter.update',args,actor);
-  assert.equal(result.revision,chapter.revision+1);
-  assert.equal((await recovered.dispatch('chapter.get',{novelId:novel.id,chapterId:chapter.id})).content,args.content);
-  const setting=await recovered.dispatch('graph.get',{novelId:novel.id,nodeId:memory.id});
-  assert.equal(setting.status,'stale');assert.equal(setting.content,'她经营旧书铺，保存账册。');
-  assert.equal((await recovered.dispatch('chapter.history',{novelId:novel.id,chapterId:chapter.id})).length,2,'retry must not create another version');
-  await assert.rejects(stat(join(root,'transaction.pending.json')),{code:'ENOENT'});
-});
+  async function indexes(root, id) {
+    const library = await json(join(root, 'library.json')), base = bookPath(id, library.directories);
+    return {library, base, chapters:await json(join(root, base, 'chapters/index.json')), settings:await json(join(root, base, 'settings/index.json')), planning:await json(join(root, base, 'planning/index.json'))};
+  }
 
-test('corrupt or escaping transaction payloads fail before any further destination writes',async t=>{
-  const {root,store,run,chapter,novel}=await fixture(t),before=await storageSnapshot(root);
-  store.transaction.applyEntry=async()=>{throw new Error('停在首次写入之前');};
-  await assert.rejects(run('chapter.update',{chapterId:chapter.id,expectedRevision:chapter.revision,content:'准备中的新正文。',requestId:'failed-preflight'}),/首次写入/);
-  const journalPath=join(root,'transaction.pending.json'),journalText=await readFile(journalPath,'utf8'),journal=JSON.parse(journalText);
-  const stagePath=join(root,journal.entries[0].stage),stageText=await readFile(stagePath,'utf8');
-  await writeFile(stagePath,'损坏的暂存内容');
-  await assert.rejects(new Store(root).dispatch('novel.list'),{code:'CORRUPT_STORE'});
-  assert.equal(await storageSnapshot(root),before);
-  await writeFile(stagePath,stageText);journal.entries[0].path='../escape.json';await writeFile(journalPath,JSON.stringify(journal));
-  await assert.rejects(new Store(root).dispatch('novel.list'),{code:'CORRUPT_STORE'});
-  assert.equal(await storageSnapshot(root),before);
-  await writeFile(journalPath,journalText);
-  assert.equal((await new Store(root).dispatch('chapter.get',{novelId:novel.id,chapterId:chapter.id})).content,'准备中的新正文。');
-});
+  async function versionThree(root, state, directories) {
+    const files = splitWorkspace(state, directories, 3);
+    for (const [path, content] of files) {await mkdir(dirname(join(root, path)), {recursive:true}); await writeFile(join(root, path), content);}
+    return files;
+  }
 
-test('malformed legacy prose rejects migration without publishing an empty library',async t=>{
-  const {root,store,chapter,novel}=await fixture(t),state=await store.load();
-  state.novels[novel.id].chapters[chapter.id].content='正文哈希不匹配';
-  const legacy=join(root,'bad-legacy');await mkdir(legacy);const source=JSON.stringify(state);await writeFile(join(legacy,'store.json'),source);
-  await assert.rejects(new Store(legacy).dispatch('novel.list'),{code:'INVALID_BACKUP'});
-  assert.equal(await readFile(join(legacy,'store.json'),'utf8'),source);
-  await assert.rejects(stat(join(legacy,'library.json')),{code:'ENOENT'});
-});
+  test('readable filenames are Windows-safe, distinct, bounded and retain collision suffixes with long Unicode titles', () => {
+    const titles = ['CON', 'NUL.txt', 'LPT¹', '码头/决战:第?一*部. ', '..', '😀'.repeat(200), 'ABC', 'abc'];
+    const names = titles.map((title, i) => readableFileName(title, 'id-' + i));
+    assert.ok(names.every(validManagedPath)); assert.ok(names.every(name => name.length <= 120));
+    assert.ok(names.every(name => !name.includes('\ufffd'))); assert.ok(names[0].startsWith('条目_CON--'));
+    assert.ok(names[3].startsWith('码头_决战_第_一_部--')); assert.ok(names[4].startsWith('未命名--'));
+    assert.equal(new Set(names.map(managedFileKey)).size, titles.length);
+    const title = '😀'.repeat(200), original = readableFileName(title, 'long-id', '未命名章节');
+    const duplicate = namedChapterFiles({'long-id':{title}}, {}, [original])['long-id'];
+    assert.ok(duplicate.includes('（2）--')); assert.ok(duplicate.length <= 120); assert.notEqual(duplicate, original);
+    assert.equal(validManagedFileName('../章节--12345678.json'), false);
+    assert.equal(validManagedFileName('index.json'), false);
+    const chapter={chapters:{'long-id':{title}}},first=treeChapterFiles(chapter)['long-id'];
+    const collided=treeChapterFiles(chapter,{},[first])['long-id'];
+    assert.ok(validManagedPath(collided));assert.ok(collided.includes('（2）--'));assert.ok(!collided.includes('\ufffd'));
+  });
 
-test('another project and unrelated malformed history cannot block a targeted read',async t=>{
-  const {root,store,novel,base,run,chapter,otherChapter}=await fixture(t);
-  const other=await store.dispatch('novel.create',{title:'另外一部作品'});
-  const foreign=await store.dispatch('chapter.create',{novelId:other.id,title:'独立正文',content:'不需要读取。'});
-  const directories=JSON.parse(await readFile(join(root,'library.json'),'utf8')).directories;
-  const otherBase=bookPath(other.id,directories), otherIndex=JSON.parse(await readFile(join(root,otherBase,'chapters','index.json'),'utf8'));
-  await writeFile(join(root,otherBase,'chapters',storedChapterFile(otherIndex[foreign.id],foreign.id,4)),'损坏的无关正文');
-  await writeFile(join(root,base,'history','chapters',`${otherChapter.id}.json`),'损坏的无关历史');
-  assert.equal((await run('chapter.get',{chapterId:chapter.id})).content,'雨落在旧书铺的门前。');
-  assert.equal((await run('chapter.list')).length,2);
-  await assert.rejects(new WorkData(store).export(),{code:'CORRUPT_STORE'},'full export must report corruption, not omit the damaged content');
-});
+  test('invalid or duplicate readable mappings and corrupt v3 records fail before writing any novel file', async t => {
+    const {root, store, novel, chapter, duplicate} = await fixture(t), index = await indexes(root, novel.id), legacy = join(root, 'bad-v3');
+    const expected = await store.load(); await versionThree(legacy, expected, index.library.directories);
+    await writeFile(join(legacy, index.base, 'chapters', `${fileId(chapter.id)}.json`), '{}');
+    const beforeLegacy = await storageSnapshot(legacy);
+    await assert.rejects(new Store(legacy).dispatch('novel.list'), {code:'CORRUPT_STORE'});
+    assert.equal(await storageSnapshot(legacy), beforeLegacy); await assert.rejects(stat(join(legacy, 'backups')), {code:'ENOENT'});
+    const path = join(root, index.base, 'chapters/index.json');
+    for (const file of ['../outside--12345678.json', 'index.json', index.chapters[duplicate.id].file]) {
+      index.chapters[chapter.id].file = file; await writeFile(path, JSON.stringify(index.chapters));
+      const before = await storageSnapshot(root);
+      await assert.rejects(new Store(root).dispatch('chapter.list', {novelId:novel.id}), {code:'CORRUPT_STORE'});
+      assert.equal(await storageSnapshot(root), before);
+    }
+  });
 
-test('missing indexed page records cannot silently become empty content in reads or backups',async t=>{
-  const {root,store,run,novel,base,initial,paths}=await fixture(t);
-  const path=join(root,base,'planning',paths.page),page=JSON.parse(await readFile(path,'utf8'));
-  page.nodeIds=page.nodeIds.filter(id=>id!==initial.mapping.scene);await writeFile(path,JSON.stringify(page));
-  await assert.rejects(run('planning.get',{nodeId:initial.mapping.scene}),{code:'CORRUPT_STORE'});
-  await assert.rejects(new WorkData(store).export(),{code:'CORRUPT_STORE'});
-});
-
-test('legacy planning checkpoint includes full prose and history before first graph conversion',async t=>{
-  const {root,store,novel,chapter}=await fixture(t),state=await store.load();
-  delete state.novels[novel.id].planning;
-  state.novels[novel.id].plan={id:'old-plan',revision:1,content:'旧版构思全文',approved:false};
-  const legacy=join(root,'old-plan');await mkdir(legacy);await writeFile(join(legacy,'store.json'),JSON.stringify(state));
-  const old=new Store(legacy);
-  await old.dispatch('planning.list',{novelId:novel.id});
-  assert.equal((await readdir(legacy)).some(name=>name.startsWith('before-planning-')),false);
-  await old.dispatch('planning.apply',{novelId:novel.id,requestId:'first-edit',operations:[{op:'node.create',value:{title:'新安排'}}]});
-  const name=(await readdir(legacy)).find(name=>name.startsWith('before-planning-'));
-  const checkpoint=JSON.parse(await readFile(join(legacy,name),'utf8')).novel;
-  assert.deepEqual(checkpoint,state.novels[novel.id]);
-  assert.equal(checkpoint.chapters[chapter.id].content,'雨落在旧书铺的门前。');
-});
+  test('v4 tree migration recovers after a deleted source file and audit verifies old layouts without changing the source', async t => {
+    const {root,store,novel}=await fixture(t),expected=await store.load(),directories=(await indexes(root,novel.id)).library.directories;
+    for(const version of [3,4,5]){
+      const source=join(root,`audit-v${version}`);
+      for(const [path,content] of splitWorkspace(expected,directories,version)){await mkdir(dirname(join(source,path)),{recursive:true});await writeFile(join(source,path),content);}
+      await writeFile(join(source,bookPath(novel.id,directories),'作者笔记.txt'),'额外资料保持原样');
+      const before=await storageSnapshot(source);
+      // Keep rehearsal copies under the fixture so t.after removes them even on failure.
+      const {stdout} = await promisify(execFile)(process.execPath, ['scripts/check-project-names-migration.mjs', source], {
+        cwd: join(import.meta.dirname, '..'), timeout: 60000,
+        env: {...process.env, TMPDIR: root, TMP: root, TEMP: root},
+      });
+      const report=JSON.parse(stdout);assert.equal(report.storageVersion,5);assert.equal(report.logicalDataUnchanged,true);assert.equal(report.backupRoundtrip,true);
+      assert.equal(await storageSnapshot(source),before,'Rehearsal must not migrate the source');
+      assert.equal(await readFile(join(source,bookPath(novel.id,directories),'作者笔记.txt'),'utf8'),'额外资料保持原样');
+    }
+    const source=join(root,'interrupted-v4');
+    for(const [path,content] of splitWorkspace(expected,directories,4)){await mkdir(dirname(join(source,path)),{recursive:true});await writeFile(join(source,path),content);}
+    const migrating=new Store(source),apply=migrating.transaction.applyEntry.bind(migrating.transaction);
+    migrating.transaction.applyEntry=async(entry,content)=>{await apply(entry,content);if(content===null)throw Error('目录迁移中断');};
+    await assert.rejects(migrating.withLock(()=>migrating.load()),/目录迁移中断/);
+    const recovered=new Store(source);assert.deepEqual(await recovered.load(),expected);assert.deepEqual((await recovered.load()).activity,expected.activity);
+    assert.equal((await readdir(join(source,'backups'))).filter(name=>name.startsWith('before-content-tree-')).length,1);
+    await assert.rejects(stat(join(source,'transaction.pending.json')),{code:'ENOENT'});
+  });
+}

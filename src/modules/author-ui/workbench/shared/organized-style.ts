@@ -1,5 +1,15 @@
 /** Layout and content primitives used by both planning and settings. */
 export const organizedStyles = `
+.cuigengji .directory-inline-input {display:flex;align-items:center;gap:2px;min-width:0;padding:2px 3px;margin:6px 0;background:var(--cg-paper);border:1px solid var(--cg-accent);border-radius:7px;box-shadow:0 0 0 2px var(--cg-wash);}
+.cuigengji .directory-inline-input>svg {width:14px;height:14px;flex:none;margin-left:3px;color:var(--cg-muted);}
+.cuigengji .directory-inline-input>input {flex:1;width:0;min-width:0;padding:4px;border:0;background:none;outline:none;font-size:12px;box-shadow:none;}
+.cuigengji .directory-inline-input>button {flex:none;display:grid;place-items:center;padding:0;width:22px;height:24px;min-height:24px;border:0;background:none;border-radius:5px;color:var(--cg-muted);font-size:14px;}
+.cuigengji .directory-inline-input>button:first-of-type {color:var(--cg-accent);}
+.cuigengji .utility-modal.page-settings-modal {width:min(420px,calc(100vw - 28px));}
+.cuigengji .page-settings-modal textarea {min-height:80px;}
+.cuigengji .chapter-directory .directory-heading {align-items:center;}
+.cuigengji .directory-heading>button.primary {display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:5px 10px;font-size:12px;white-space:nowrap;}
+.cuigengji .directory-heading .icon-button svg {display:block;width:16px;height:16px;}
 .cuigengji .content-tree{padding:2px 0;}
 .cuigengji .directory-search-count{padding:2px 8px 7px;color:var(--cg-muted);font-size:11px;}
 .cuigengji .directory-context .tree-folder-name,.cuigengji .directory-context>button>span>strong{color:var(--cg-muted);}
@@ -24,7 +34,7 @@ export const organizedStyles = `
 .cuigengji .workspace-sidebar-section .canvas-page-actions>button {display:grid;place-items:center;width:26px;min-height:26px;padding:5px;border:0;background:none;color:var(--cg-muted);border-radius:4px;}
 .cuigengji .canvas-page-actions>button:hover {background:var(--cg-wash);color:var(--cg-accent);}
 .cuigengji .canvas-page-actions svg {width:14px;height:14px;}
-.cuigengji .canvas-page-select {display:block;width:100%;min-width:0;min-height:36px;padding:7px 9px;font-size:13px;border-radius:6px;text-overflow:ellipsis;}
+.cuigengji .canvas-page-select {display:flex;width:100%;min-width:0;min-height:34px;padding:7px 9px;font-size:13px;border-radius:6px;text-overflow:ellipsis;}
 .cuigengji .planning-page-picker{display:flex;align-items:center;gap:4px;min-width:0;}
 .cuigengji .planning-page-picker .filter-control{flex:1;min-width:0;margin:0;}
 .cuigengji .planning-page-picker .page-settings{flex:none;display:grid;place-items:center;width:28px;padding:5px;border:0;background:none;color:var(--cg-muted);}

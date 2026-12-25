@@ -1,3 +1,4 @@
+import {useSurfacePoll} from '../../shared/surface-activity.ts';
 import {useEffect,useRef,useState} from 'react';
 import {useDetailTrail} from '../../shared/detail-page.tsx';
 import {useWorkspacePreference,useWorkspaceResource,type FeatureServices} from '../../shared/workspace-state.ts';
@@ -13,11 +14,11 @@ export function usePlanningWorkspace({call,novelId,tick,run,busy}:FeatureService
  const canvas=useRef<(() => Point)|null>(null);
  const [creating,setCreating]=useState<CanvasCreation|null>(null),[created,setCreated]=useState<string|null>(null),[batch,setBatch]=useState(false);
  const [selected,setSelected]=useWorkspacePreference(`${novelId}:planning-selected`,null as string|null),[query,setQuery]=useWorkspacePreference(`${novelId}:planning-query`,''),[checked,setChecked]=useState<string[]>([]),[highlighted,setHighlighted]=useState<string[]>([]),[poll,setPoll]=useState(0),[historyOpen,setHistoryOpen]=useState(false),[changes,setChanges]=useState<HistoryResult|null>(null);
- const {ask,confirm}=useDialog();
+ const {ask,confirm,askFolder}=useDialog();
  const [pageId,setPageId]=useWorkspacePreference(`${novelId}:planning-page`,'');
  const [decoration,setDecoration]=useState<Decoration|null>(null);
  const resource=useWorkspaceResource<[Snapshot,PlanningGroup[],PageIndex[],Decoration[],string]>(signal=>call('workbench.view',{view:'planning',novelId,pageId},signal),[call,novelId,tick,poll,pageId],[call,novelId,pageId]);
- useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)setPoll(n=>n+1);},4000);return()=>clearInterval(timer);},[]);
+ useSurfacePoll(setPoll,4000);
  const pageReady=resource.value?.[4]===pageId;
  const snapshot=pageReady?resource.value?.[0]:null;
  const nodes=snapshot?.items||[],edges=snapshot?.edges||[];
@@ -34,7 +35,6 @@ export function usePlanningWorkspace({call,novelId,tick,run,busy}:FeatureService
  const transact=(operations:Operation[],reason:string,requestId:string=crypto.randomUUID())=>run(async()=>{await call('planning.apply',{novelId,requestId,operations,reason,...(operations.some(op=>op.op==='node.delete')?{expectedSequence:sequence}:{})});await refreshWritten();});
  const connect=(from:string,to:string)=>transact([{op:'edge.create' as const,value:{from,to,type:'next'}}],'建立连线');
  const beginCreation=(position?:Point|null,source:NodeIndex|null=null,side:'in'|'out'='out',destination?:string|null)=>{close();setDecoration(null);setCreating({key:crypto.randomUUID(),kind:'scene',pageId:pageId||null,position:position||canvas.current?.()||{x:(source?.position?.x||0)+300,y:source?.position?.y||0},source:source?{id:source.id,revision:source.revision,title:source.title,groupId:source.groupId??null}:undefined,side,groupId:destination!==undefined?destination:source?source.groupId??null:null});};
- const beginChild=(id:string)=>{const target=nodes.find(n=>n.id===id);if(!target)return;close();setCreating({key:crypto.randomUUID(),kind:'scene',pageId:pageId||null,position:canvas.current?.()||{x:40,y:60},groupId:target.groupId??null,parentId:id,parentTitle:target.title});};
  const continueFrom=(node:NodeIndex)=>beginCreation(node.position?{x:node.position.x+300,y:node.position.y}:canvas.current?.(),node);
  const disconnect=(items:PlanningEdge[])=>transact(items.map(edge=>({op:'edge.delete' as const,id:edge.id,expectedRevision:edge.revision,confirm:true})),'断开连线');
  const add=()=>beginCreation(canvas.current?.()||{x:40,y:60});
@@ -48,7 +48,7 @@ export function usePlanningWorkspace({call,novelId,tick,run,busy}:FeatureService
    if(await transact(operations,'移动规划页面')){switchPage(movePage);endBatch();}
  };
  const saveDecoration=(value:Decoration,requestId:string)=>transact([{op:'decoration.update' as const,id:value.id,expectedRevision:value.revision,value}],'保存画布批注',requestId);
- const saveLayout=(positions:Record<string,LayoutPoint>,revisions:Record<string,number>={},requestId?:string)=>transact(Object.entries(positions).map(([id,p])=>{const d=decorations.find(d=>d.id===id),g=groups.find(g=>g.id===id),position={x:p.x,y:p.y};return d?{op:'decoration.update' as const,id,expectedRevision:revisions[id]??d.revision,value:{position,...(p.width?{width:p.width,height:p.height}:{})}}:g?{op:'group.update' as const,id,expectedRevision:revisions[id]??g.revision,value:{position}}:{op:'node.update' as const,id,expectedRevision:revisions[id]??nodes.find(n=>n.id===id)?.revision??0,value:{position}};}),'调整画布布局',requestId);
+ const saveLayout=(positions:Record<string,LayoutPoint>,revisions:Record<string,number>={},requestId?:string,membership:Record<string,string|null>={})=>transact(Object.entries(positions).map(([id,p])=>{const d=decorations.find(d=>d.id===id),g=groups.find(g=>g.id===id),position={x:p.x,y:p.y};return d?{op:'decoration.update' as const,id,expectedRevision:revisions[id]??d.revision,value:{position,...(p.width?{width:p.width,height:p.height}:{})}}:g?{op:'group.update' as const,id,expectedRevision:revisions[id]??g.revision,value:{position,...(p.resetSize?{width:null,height:null}:{width:p.width,height:p.height})}}:{op:'node.update' as const,id,expectedRevision:revisions[id]??nodes.find(n=>n.id===id)?.revision??0,value:{position,...(id in membership?{groupId:membership[id],parentId:null}:{})}};}),'调整画布布局',requestId);
  const arrangeLayout=async(ids:string[],foldedIds:string[])=>{const result=await call('planning.layout.get',{novelId,pageId:pageId||null,nodeIds:ids,foldedIds,mode:'all',expectedSequence:sequence});return result.positions as Record<string,LayoutPoint>;};
  const removeObjects=async (ids:string[])=>{
    if(!ids.length||busy||!await confirm(`删除选中的 ${ids.length} 项？讨论框内的卡片会保留，情节可从修改记录恢复。`))return;
@@ -67,12 +67,13 @@ export function usePlanningWorkspace({call,novelId,tick,run,busy}:FeatureService
    await refreshWritten();
  });
  const moveObjects=(ids:string[],groupId:string|null)=>transact(ids.map(id=>({op:'node.update' as const,id,expectedRevision:nodes.find(n=>n.id===id)?.revision??0,value:{groupId,...(!ids.includes(nodes.find(n=>n.id===id)?.parentId||'')?{parentId:null}:{})}})),'移动规划分组');
- const setStage=(ids:string[],parentId:string|null)=>{const target=nodes.find(n=>n.id===parentId);return transact(ids.filter(id=>!ids.includes(nodes.find(n=>n.id===id)?.parentId||'')).map(id=>({op:'node.update' as const,id,expectedRevision:nodes.find(n=>n.id===id)?.revision??0,value:{parentId,groupId:target?.groupId??null}})),'调整情节所属阶段');};
- const createStage=async(ids:string[])=>{
-   const selected=nodes.filter(n=>ids.includes(n.id)),roots=selected.filter(n=>!ids.includes(n.parentId||''));if(!roots.length)return;
-   const title=await ask('阶段名称');if(!title?.trim())return;
-   const same=(key:'parentId'|'groupId')=>roots.every(n=>(n[key]??null)===(roots[0][key]??null))?roots[0][key]??null:null;
-   await run(async()=>{const result=await call('planning.apply',{novelId,requestId:crypto.randomUUID(),reason:'将所选情节收纳为阶段',operations:[{op:'node.create',ref:'stage',value:{title,pageId:pageId||null,parentId:same('parentId'),groupId:same('groupId')}},...roots.map(n=>({op:'node.update',id:n.id,expectedRevision:n.revision,value:{parentId:'stage'}}))]});await refreshWritten();setCreated(result.mapping.stage);});
+ const convertStage=async(stage:NodeIndex)=>{
+   const fields=await askFolder(stage.title,stage.summary);
+   if(!fields?.name.trim())return;
+   const members=nodes.filter(n=>n.parentId===stage.id||n.id===stage.id);
+   // Keep the original stage card and its edges, body and history.
+   await transact([{op:'group.create',ref:'folder',value:{...fields,pageId:pageId||null,parentId:stage.groupId??null}},
+     ...members.map(n=>({op:'node.update' as const,id:n.id,expectedRevision:n.revision,value:{parentId:null,groupId:'folder'}}))],'将阶段转换为文件夹');
  };
  const createFolder=async(ids:string[],position?:Point,legacy?:Decoration)=>{
    const members=[...nodes,...decorations.filter(d=>d.kind==='note')].filter(n=>ids.includes(n.id));
@@ -99,5 +100,5 @@ export function usePlanningWorkspace({call,novelId,tick,run,busy}:FeatureService
    }
    await refreshWritten();setQuery('');setPoll(n=>n+1);
  });
- return {canvas,creating,created,batch,selected,query,setQuery,checked,setChecked,highlighted,setHighlighted,openDirectory,historyOpen,setHistoryOpen,changes,setChanges,pageId,pageReady,snapshot,nodes,edges,groups,pages,decorations,seen,setSeen,sequence,trail,open,close,back,refreshWritten,transact,connect,beginCreation,beginChild,continueFrom,disconnect,add,decorate,switchPage,moveToPage,saveDecoration,saveLayout,arrangeLayout,removeObjects,duplicateObjects,moveObjects,setStage,createStage,createFolder,visible,beginBatch,endBatch,openHistory,saveCreation,resource,decoration,setDecoration,setCreating,setCreated,confirm};
+ return {canvas,creating,created,batch,selected,query,setQuery,checked,setChecked,highlighted,setHighlighted,openDirectory,historyOpen,setHistoryOpen,changes,setChanges,pageId,pageReady,snapshot,nodes,edges,groups,pages,decorations,seen,setSeen,sequence,trail,open,close,back,refreshWritten,transact,connect,beginCreation,continueFrom,disconnect,add,decorate,switchPage,moveToPage,saveDecoration,saveLayout,arrangeLayout,removeObjects,duplicateObjects,moveObjects,convertStage,createFolder,visible,beginBatch,endBatch,openHistory,saveCreation,resource,decoration,setDecoration,setCreating,setCreated,confirm};
 }

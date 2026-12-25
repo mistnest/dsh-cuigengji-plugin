@@ -4,12 +4,11 @@ import {join,resolve} from 'node:path';
 import {AtomicStore} from '../../../platform/files/atomic-store.ts';
 import {parseJsonFile} from '../../../platform/files/json-file.ts';
 import {QUERY_CAPABILITIES,READER_MODULES,queryAllowed,type ReaderModule} from '../../workspace/queries/catalog.ts';
-import {readTraces} from '../../library/records/read-traces.ts';
 import type {QueryReader} from '../../workspace/queries/guidance.ts';
 import {errorInfo} from '../../../platform/errors.ts';
 import type {CollaborationLibraries} from '../workspace-access.ts';
 import {grantLevels,parseLevels} from './permissions.ts';
-import {grantWrites} from './writes.ts';
+import {writesFor} from './writes.ts';
 import type {WorkspaceDispatcher} from '../../workspace/operations/command.ts';
 export type GrantLibraries=CollaborationLibraries & {readonly current:{store:WorkspaceDispatcher}};
 
@@ -81,9 +80,11 @@ export class ExternalAccess {
   private async listen(){ this.endpoint = await this.transport.listen(); }
   private presentation(profile:Profile){
     const file=this.connectionFile(profile.id),environment=this.options.environment||{};
-    // Keep the full connection identity within DSH's 32-character namespace limit.
-    const suffix=Buffer.from(profile.id.replaceAll('-',''),'hex').toString('base64url');
-    const serverName='cg_read_'+suffix;
+    // Some clients expose mcp_<server>_<tool> as one function name. Keep the
+    // full UUID in 25 base36 digits without underscores in the server name.
+    // The longest current name is 4 + 27 + 1 + 31 = 63 characters.
+    const suffix=BigInt('0x'+profile.id.replaceAll('-','')).toString(36).padStart(25,'0');
+    const serverName='cg'+suffix;
     const server={
       command:this.options.command||process.execPath,
       args:[this.options.connectorPath,'--connection',file],
@@ -111,8 +112,9 @@ export class ExternalAccess {
     if(typeof args.name!=='string'||!args.name.trim()||args.name.length>100)fail('INVALID_INPUT','请填写连接名称（最多 100 字符）');
     if(args.permissions!==undefined&&args.modules!==undefined)fail('INVALID_INPUT','permissions 和旧版 modules 只能提供一项');
     if(args.permissions!==undefined&&args.novelIds===undefined)fail('INVALID_INPUT','请提供 novelIds；只有选择整个库时才传 null');
-    const access=args.permissions!==undefined?parseLevels(args.permissions,grantLevels([])):{modules:args.modules??[...READER_MODULES],writableModules:[]};
+    const access=args.permissions!==undefined?parseLevels(args.permissions,grantLevels([])):{modules:args.modules??READER_MODULES.filter(m=>m!=='annotations'),writableModules:[]};
     if(!validModules(access.modules))fail('INVALID_INPUT','查询模块无效');
+    if(access.modules.includes('annotations')&&!access.modules.includes('manuscript'))fail('INVALID_INPUT','读取批注需要正文读权限');
     return this.configured(async config=>{
       const libraryRoot=resolve(this.libraries.current.store.root);
       const request=typeof args.requestId==='string'&&args.requestId.trim()?hash(JSON.stringify([issuer,libraryRoot,args.requestId])):null;
@@ -142,7 +144,7 @@ export class ExternalAccess {
     if(args.novelIds!==undefined){await this.checkBooks(args.novelIds,profile.libraryRoot);profile.novelIds=args.novelIds;}
     if(args.permissions!==undefined&&args.modules!==undefined)fail('INVALID_INPUT','permissions 和旧版 modules 只能提供一项');
     if(args.permissions!==undefined)Object.assign(profile,parseLevels(args.permissions,grantLevels(profile.modules,profile.writableModules)));
-    if(args.modules!==undefined){profile.modules=[...args.modules];profile.writableModules=profile.writableModules?.filter(m=>profile.modules.includes(m));}
+    if(args.modules!==undefined){profile.modules=args.modules.filter((m:ReaderModule)=>m!=='annotations'||args.modules.includes('manuscript'));profile.writableModules=profile.writableModules?.filter(m=>profile.modules.includes(m));}
     if(args.enabled!==undefined)profile.enabled=args.enabled;if(args.name!==undefined)profile.name=args.name.trim();profile.revision++;
     if(profile.enabled)await this.listen();
     await this.writeConnection(profile);await this.config.save(config);return this.presentation(profile);
@@ -195,7 +197,9 @@ export class ExternalAccess {
     const resources = action==='context.readMany' && Array.isArray(result?.items) ? result.items.map((item: {kind:string;id:string;revision?:number;start?:number;end?:number;ok:boolean;error?:{code:string}}) => ({
       kind:item.kind,id:item.id,revision:item.revision,start:item.start,end:item.end,ok:item.ok,code:item.error?.code,
     })) : undefined;
-    const metadata={...(resources?{resources}:{}),time:new Date().toISOString(),actor:'external-agent',profileId:profile.id,...(readerId?{readerSessionId:readerId}:{}),action:action.slice(0,120),novelId:identifier(args.novelId),resourceId:identifier(args.chapterId)||identifier(args.nodeId)||identifier(args.edgeId),revision:result?.revision??result?.node?.revision??result?.sequence,start:result?.start,end:result?.end,returnedChars:typeof result?.content==='string'?result.content.length:undefined,items:Array.isArray(result?.items)?result.items.length:undefined,ok:!error,...(error?{code:errorInfo(error).code}:{}),durationMs:Date.now()-started};
+    const writes=action==='context.commitBatch'&&Array.isArray(result?.items)
+      ?result.items.map((row:{action:string;id?:string;revision?:number})=>({action:row.action,id:identifier(row.id),revision:row.revision})):undefined;
+    const metadata={...(resources?{resources}:{}),...(writes?{writes}:{}),time:new Date().toISOString(),actor:'external-agent',profileId:profile.id,...(readerId?{readerSessionId:readerId}:{}),action:action.slice(0,120),novelId:identifier(args.novelId),resourceId:identifier(args.annotationId)||identifier(args.chapterId)||identifier(args.nodeId)||identifier(args.edgeId),revision:result?.revision??result?.node?.revision??result?.sequence,start:result?.start,end:result?.end,returnedChars:typeof result?.content==='string'?result.content.length:undefined,items:Array.isArray(result?.items)?result.items.length:undefined,ok:!error,...(error?{code:errorInfo(error).code}:{}),durationMs:Date.now()-started};
     const dir=join(this.options.root,'audit');await mkdir(dir,{recursive:true,mode:0o700});await appendFile(join(dir,profile.id+'.jsonl'),JSON.stringify(metadata)+'\n',{mode:0o600});
   }
   private async query(profile:Profile,body:any){
@@ -220,8 +224,6 @@ export class ExternalAccess {
       await this.log(profile,reader?.id,action,args,undefined,failure,started);
       throw failure;
     }
-    readTraces(profile.libraryRoot).record(action, result?.novelId || args.novelId,
-      '外部 MCP · ' + profile.name, reader!.id, result);
     return result;
   }
   private async write(profile:Profile,body:Record<string,unknown>){
@@ -232,12 +234,19 @@ export class ExternalAccess {
         // Serialize the permission decision and the actual commit with edits/revocation.
         const live=config.profiles[profile.id];
         if(!live?.enabled||live.tokenHash!==profile.tokenHash)fail('UNAUTHORIZED','连接已停用或撤销');
-        const command=grantWrites.find(c=>c.action===action);
-        if(!command||!live.writableModules?.includes(command.module))return fail('READ_ONLY','此连接未开放这项写入');
+        const allowed=writesFor(live.modules,live.writableModules);
+        const command=allowed.find(c=>c.action===action);
+        if(!command)return fail('READ_ONLY','此连接未开放这项写入');
+        if(action==='context.commitBatch'){
+          const items=(body.args as {items?:unknown})?.items;
+          if(Array.isArray(items)&&items.some(item=>typeof item?.action==='string'&&
+              !allowed.some(c=>c.action===item.action&&c.action!=='context.commitBatch')))
+            return fail('CAPABILITY_DENIED','批次包含未授权的操作，整批未保存');
+        }
         if(resolve(live.libraryRoot)!==resolve(this.libraries.current.store.root))fail('LIBRARY_CHANGED','请切回此连接所属作品库');
         const parsed=command.input.safeParse(body.args);
         if(!parsed.success)return fail('INVALID_INPUT',parsed.error.issues.map(i=>i.path.join('.')+' '+i.message).join('；'));
-        const args=parsed.data;
+        const args=parsed.data as {novelId:string;requestId:string};
         if(live.novelIds&&!live.novelIds.includes(args.novelId))fail('CAPABILITY_DENIED','这部作品未授权给此连接');
         readerId=(await this.reader(live,body.readerSessionId)).id;
         await this.libraries.current.maintenance.ensureReady();

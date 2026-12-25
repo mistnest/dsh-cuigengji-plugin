@@ -1,5 +1,4 @@
 import {HostRuns,type RunIntent} from '../../library/transactions/run-occupancy.ts';
-import {readTraces} from '../../library/records/read-traces.ts';
 import type {Context} from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-agent';
 import type {Workspace, Row} from '../../workspace/operations/record-reader.ts';
@@ -28,18 +27,17 @@ interface PolicyOptions {
 }
 import { isReadAction } from '../catalog/actions.ts';
 import {novelLifecycleActions, recyclesNovel} from '../../workspace/novels/lifecycle.ts';
-import {createHash, randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 const sessionKey = (id?: string) => createHash('sha256').update(id || '').digest('hex');
 
 export function createSessionPolicy({ store, audit, ready = async () => undefined, invalidate, use=fn=>fn(), chatReady=async()=>{await ready();return true;} }: PolicyOptions) {
-  const active = new Map<string, string>();
-  const readRoundKey = (id: string) => active.get(id);
+  const active = new Set<string>();
   const workingBooks = new Map<string,Set<string>>();
   let host=new HostRuns();
   const runs=new Map<string,{intent:RunIntent;admitted:boolean;retryAt?:number;pending?:Promise<PromptState>}>();
   const pendingEnds=new Set<Promise<void>>();
   function running(id:string){
-    if (!active.has(id)) active.set(id, randomUUID());
+    active.add(id);
     const previous=runs.get(id);
     if(previous && previous.intent.root!==store.root && !previous.admitted && !previous.pending){
       host.end(previous.intent);runs.delete(id);
@@ -138,7 +136,6 @@ export function createSessionPolicy({ store, audit, ready = async () => undefine
   };
 
   async function dispatch(action: string, args: Row = {}, actor: Row = { kind: 'agent' }) {
-    const roundKey = actor.kind === 'agent' ? readRoundKey(actor.sessionId) : undefined;
     if(actor.kind==='agent' && typeof args?.novelId==='string')runs.get(actor.sessionId)?.intent.pendingBooks.add(args.novelId);
     await ready();
     if (action === 'binding.set' && active.has(actor.sessionId)) throw new Error('会话正在运行，请停止后切换小说或章节');
@@ -152,6 +149,9 @@ export function createSessionPolicy({ store, audit, ready = async () => undefine
       if(actor.sessionId)await admit(actor.sessionId,action==='novel.focus'?undefined:args.novelId);
     }
     const purgesWorks=action==='cleanup.apply'&&args.scope==='novel-trash';
+    // DSH may emit idle without awaiting the previous turn's durable release.
+    // Serialize only recycle operations with that release, before taking the store lock.
+    if(pendingEnds.size&&(purgesWorks||recyclesNovel(action,args)))await Promise.all(pendingEnds);
     const guard = action === 'binding.set' || recyclesNovel(action, args) || purgesWorks ? (state: Workspace) => {
       if (action === 'binding.set' && active.has(actor.sessionId)) throw new Error('会话正在运行，请停止后切换小说或章节');
       if (recyclesNovel(action, args)||purgesWorks) {
@@ -167,6 +167,7 @@ export function createSessionPolicy({ store, audit, ready = async () => undefine
       action, actor: actor.kind, sessionId:actor.sessionId||null,
       novelId:action==='novel.create'?entity?.id:args.novelId||entity?.novelId,
       ...(action==='graph.updateMany' && Array.isArray(entity?.items) ? {edits:entity.items.map(({id,revision,changed}:Row)=>({id,revision,changed}))} : {}),
+      ...(action==='context.commitBatch' && Array.isArray(entity?.items) ? {edits:entity.items.map(({action,id,revision}:Row)=>({action,id,revision}))} : {}),
       entityId: entity?.id, entityTitle:entity?.title||entity?.name, revision: entity?.revision, reason: args.reason || '',
       };
     };
@@ -180,8 +181,6 @@ export function createSessionPolicy({ store, audit, ready = async () => undefine
       const run=runs.get(actor.sessionId);
       if(run && target && !run.intent.targetBooks.includes(target))run.intent.targetBooks.push(target);
     }
-    if (!command && actor.kind === 'agent' && store.root)
-      readTraces(store.root).record(action, args.novelId, 'DSH 对话', actor.sessionId, result, undefined, roundKey);
     if(command && !atomic)await audit?.(actor.sessionId,record(result));
     return result;
   }
@@ -215,7 +214,9 @@ export function createSessionPolicy({ store, audit, ready = async () => undefine
       finally{const previous=host;host=new HostRuns();await previous.close();}
     });
   }
-  return {dispatch,resolveBinding,readRoundKey,readPromptState:async(id:string)=>{try{return await readPromptState(id);}catch(error){invalidate?.(error);throw error;}},resolveNovel,register,isWriting:()=>active.size>0,clearFocusCache:async()=>{
+  return {dispatch,resolveBinding,readPromptState:async(id:string)=>{try{
+    return await readPromptState(id);
+  }catch(error){invalidate?.(error);throw error;}},resolveNovel,register,isWriting:()=>active.size>0,clearFocusCache:async()=>{
     const previous=host;host=new HostRuns();workingBooks.clear();
     for(const [id,run] of runs){previous.end(run.intent);runs.delete(id);}
     await Promise.all(pendingEnds);await previous.close();

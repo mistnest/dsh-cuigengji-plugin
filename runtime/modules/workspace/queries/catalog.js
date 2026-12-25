@@ -8,7 +8,7 @@ const QUERY_CAPABILITIES = Object.freeze(workspaceOperations.flatMap(({ id, effe
 }));
 const byId = new Map(QUERY_CAPABILITIES.map((query) => [query.id, query]));
 const queryCapability = (action) => byId.get(action);
-const queryAllowed = (capability, modules) => capability.id === "context.readMany" ? Object.values(batchKinds).some((module) => modules.includes(module)) : capability.module === "workspace" || modules.includes(capability.module);
+const queryAllowed = (capability, modules) => capability.module === "annotations" ? modules.includes("annotations") && modules.includes("manuscript") : capability.id === "context.readMany" ? Object.values(batchKinds).some((module) => modules.includes(module)) : capability.module === "workspace" || modules.includes(capability.module);
 function parseQuery(action, input) {
   const capability = queryCapability(action);
   if (!capability) throw Object.assign(new Error("\u5916\u90E8\u8FDE\u63A5\u53EA\u5141\u8BB8\u5DF2\u5F00\u653E\u7684\u67E5\u8BE2\u64CD\u4F5C"), { code: "READ_ONLY" });

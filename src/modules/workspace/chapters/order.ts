@@ -31,9 +31,15 @@ export function checkDirectorySnapshot(expected: unknown, current: DirectorySnap
 
 /** Flatten the visible volume order into one unambiguous manuscript sequence. */
 export function orderedDirectory<T extends ChapterPlacement>(chapters: T[], volumes: VolumePlacement[]): T[] {
-  const items = live(chapters).sort((a, b) => a.order - b.order);
-  return [...live(volumes).sort((a, b) => a.order - b.order).map(volume => volume.id), null]
-    .flatMap(volumeId => items.filter(chapter => (chapter.volumeId || null) === volumeId));
+  const groups = new Map<string, T[]>();
+  for (const volume of live(volumes).sort((a, b) => a.order - b.order)) groups.set(volume.id, []);
+  const unassigned: T[] = [];
+  // A missing or recycled volume must not hide a live chapter from the index.
+  for (const chapter of live(chapters).sort((a, b) => a.order - b.order)) {
+    const group = chapter.volumeId === null ? undefined : groups.get(chapter.volumeId);
+    (group ?? unassigned).push(chapter);
+  }
+  return [...groups.values(), unassigned].flat();
 }
 
 export function planChapterMove<T extends ChapterPlacement>(chapters: T[], volumes: VolumePlacement[], chapterId: string, destination: ChapterDestination): {chapters: T[]; changed: boolean} {

@@ -1,3 +1,4 @@
+import {annotationOperations} from '../annotations/operations.ts';
 import {activityOperations} from '../activity/operations.ts';
 import {legacyOperations} from '../transfer/legacy-operations.ts';
 import {cleanupOperations} from '../cleanup/operations.ts';
@@ -16,6 +17,7 @@ import {guidanceOperations} from '../queries/guidance-operations.ts';
 export const workspaceOperations = Object.freeze([
   ...novelOperations,
   ...manuscriptOperations,
+  ...annotationOperations,
   ...settingOperations,
   ...imageOperations,
   ...planningOperations,

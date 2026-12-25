@@ -7,6 +7,8 @@ const singleCardArgsSchema = {
   additionalProperties: true,
   description: "\u9ED8\u8BA4\u4F7F\u7528\u672C\u4F1A\u8BDD\u5F53\u524D\u4F5C\u54C1\uFF1B\u663E\u5F0F novelId \u4EC5\u6307\u5B9A\u672C\u6B21\u64CD\u4F5C\u3002\u8BBE\u5B9A\u7528\u6587\u4EF6\u5939\u7EC4\u7EC7\uFF0C\u4E0D\u53E6\u5EFA\u753B\u5E03\u9875\u3002graph.* \u76F4\u63A5\u4F7F\u7528\u8FD9\u4E9B\u5B57\u6BB5\uFF1BDSH cuigengji_memory \u7528 {action,args} \u5305\u88C5\u3002",
   properties: {
+    width: { oneOf: [{ type: "number", minimum: 280, maximum: 4e3 }, { type: "null" }], description: "\u624B\u52A8\u6587\u4EF6\u5939\u5BBD\u5EA6\uFF0Cnull \u6062\u590D\u81EA\u9002\u5E94" },
+    height: { oneOf: [{ type: "number", minimum: 176, maximum: 4e3 }, { type: "null" }], description: "\u624B\u52A8\u6587\u4EF6\u5939\u9AD8\u5EA6\uFF0Cnull \u6062\u590D\u81EA\u9002\u5E94" },
     ...imageArgsProperties,
     novelId: { type: "string", description: "\u672C\u6B21\u76EE\u6807\u4F5C\u54C1 ID\uFF0C\u4E0D\u6539\u53D8\u4F1A\u8BDD\u7126\u70B9\uFF1B\u53EF\u4EE5\u5728\u672A\u9009\u62E9\u5F53\u524D\u4F5C\u54C1\u65F6\u4F7F\u7528" },
     nodeId: { type: "string", description: "graph.get/update/delete/history/restore/continue \u7684\u8BBE\u5B9A ID" },
@@ -25,7 +27,7 @@ const singleCardArgsSchema = {
       oldText: { type: "string", description: "\u521A\u8BFB\u53D6\u7684\u539F\u59CB content \u4E2D\u552F\u4E00\u5339\u914D\u7684\u975E\u7A7A\u539F\u6587\uFF0C\u5FC5\u8981\u65F6\u591A\u5E26\u4E0A\u4E0B\u6587" },
       newText: { type: "string", description: "\u66FF\u6362\u540E\u7684\u6587\u5B57\uFF1B\u7A7A\u5B57\u7B26\u4E32\u5220\u9664\u8FD9\u6BB5\u63CF\u8FF0\uFF0C\u4FDD\u7559\u6574\u5F20\u5361" }
     }, required: ["oldText", "newText"], description: "graph.update \u7684\u5C40\u90E8\u66FF\u6362\uFF1B\u6309\u5B57\u9762\u5339\u914D\uFF0C\u4E0D\u6267\u884C\u6B63\u5219\u3002\u53EF\u540C\u65F6\u66F4\u65B0 summary \u7B49\u5B57\u6BB5\uFF1B\u539F\u6587\u4E0D\u5B58\u5728\u6216\u91CD\u590D\u65F6\u62A5 PATCH_CONFLICT" },
-    status: { type: "string", enum: ["active", "stale", "unconfirmed", "retired"], description: "\u8D44\u6E90\u6216\u5173\u7CFB\u72B6\u6001\uFF1Bretired \u4ECD\u53EF\u68C0\u7D22\uFF0C\u4F5C\u8005\u8981\u6C42\u5220\u9664\u6574\u5361\u7528 graph.delete" },
+    status: { type: "string", enum: ["active", "stale", "unconfirmed", "retired"], description: "\u72B6\u6001\u7531\u4F5C\u8005\u7EF4\u62A4\uFF0C\u6B63\u6587\u53D8\u5316\u4E0D\u81EA\u52A8\u5931\u6548\uFF0Cstale \u517C\u5BB9\u65E7\u8D44\u6599\uFF1Bretired \u4ECD\u53EF\u68C0\u7D22\uFF0C\u4F5C\u8005\u8981\u6C42\u5220\u9664\u6574\u5361\u7528 graph.delete" },
     factType: { type: "string", enum: ["fact", "belief", "misunderstanding", "unconfirmed", "plan"] },
     storyTime: { type: "string", description: "\u8BBE\u5B9A\u9002\u7528\u7684\u6545\u4E8B\u9636\u6BB5" },
     aliases: { type: "array", items: { type: "string" }, description: "\u522B\u540D\uFF0C\u66F4\u65B0\u65F6\u6574\u4F53\u66FF\u6362" },

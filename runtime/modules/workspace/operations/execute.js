@@ -2,6 +2,7 @@ import { variableAction } from "../variables/index.js";
 import { recordConversationInput, rangeActivity, todayActivity } from "../activity/activity.js";
 import { bindingAction, sessionBinding } from "../novels/session/actions.js";
 import { cardImageAction } from "../cards/images.js";
+import { annotationAction } from "../annotations/actions.js";
 import { manuscriptAction } from "../chapters/actions.js";
 import { libraryNovelAction, novelAction } from "../novels/actions.js";
 import { novelLifecycleActions } from "../novels/lifecycle.js";
@@ -16,10 +17,12 @@ import { relationAction } from "../settings/relations.js";
 import { tavernAction } from "../settings/tavern.js";
 import { cleanupAction } from "../cleanup/actions.js";
 import { defaultHistoryPolicy } from "../cleanup/policy.js";
+import { commitBatch } from "./commit-batch.js";
 import { fail, get } from "./records.js";
 const libraryNovelActions = /* @__PURE__ */ new Set(["novel.list", "novel.create", "novel.import"]);
 const bindingActions = /* @__PURE__ */ new Set(["binding.get", "binding.set", "novel.focus", "guidance.get", "guidance.set"]);
 const bookHandlers = /* @__PURE__ */ new Map([
+  ["annotation", annotationAction],
   ["graph", settingsAction],
   ["edge", relationAction],
   ["planning", runPlanningAction],
@@ -44,12 +47,19 @@ function executeOperation(state, action, args, actor, { readPreset, validateProj
   if (namespace === "image") return cardImageAction(novel, action, args, actor);
   const recycledAllowed = actor.kind === "human" && ["novel.get", "novel.export", ...novelLifecycleActions].includes(action);
   if (novel.archived && !recycledAllowed) fail("NOVEL_RECYCLED", "\u4F5C\u54C1\u5DF2\u5728\u56DE\u6536\u7AD9\uFF0C\u8BF7\u5148\u6062\u590D\u4F5C\u54C1");
+  if (action === "context.commitBatch") return commitBatch(
+    state,
+    novelId,
+    args,
+    actor,
+    (child, input) => executeOperation(state, child, input, actor, { readPreset, validateProject }, policy)
+  );
   if (namespace === "chapter" || namespace === "volume") return manuscriptAction(novel, action, args, actor, policy);
   const handler = bookHandlers.get(namespace);
   if (handler) return handler(novel, action, args, actor, policy);
   if (namespace === "novel") return novelAction(state, novel, action, args, binding);
   if (action === "creativeMemory.read") return memoryRead(novel, args);
-  if (action === "creativeMemory.update") return memoryUpdate(novel, args);
+  if (action === "creativeMemory.update") return memoryUpdate(novel, args, actor);
   if (namespace === "preset") return presetAction(novel, action, args, actor, binding, readPreset);
   if (action === "tavern.preview" || action === "tavern.import") return tavernAction(novel, action, args, actor);
   if (action === "context.readMany") return readBatch(novel, parseReadItems(args.items));

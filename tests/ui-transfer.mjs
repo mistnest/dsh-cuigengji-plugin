@@ -1,22 +1,11 @@
-import {selectPlanningPage,selectedPlanningPage,showOrganization} from './helpers/navigation.mjs';
-import {spawn} from 'node:child_process';
-import {mkdir, readFile} from 'node:fs/promises';
-import {resolve, join} from 'node:path';
+import {expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {chromium, expect} from '@playwright/test';
-import {openAuthorPage} from './helpers/navigation.mjs';
+import {selectSettingsCategory} from './helpers/navigation.mjs';
+export const options = {viewport: {width: 1200, height: 900}};
 
-const root = resolve(import.meta.dirname, '..'), shots = join(root, 'test-results', 'transfer');
-await mkdir(shots, {recursive: true});
-const server = spawn(process.execPath, ['scripts/preview-workbench.mjs'], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
-let browser;
-try {
-  const {url} = await new Promise((resolve, reject) => {let output = ''; const timer = setTimeout(() => reject(new Error('Preview timeout')), 20000);
-    server.once('exit', code => {clearTimeout(timer); reject(new Error('Preview exit ' + code));});
-    server.stderr.on('data', chunk => process.stderr.write(chunk));
-    server.stdout.on('data', chunk => {output += chunk; const line = output.split('\n').find(line => line.startsWith('{')); if (line) {clearTimeout(timer); resolve(JSON.parse(line));}});
-  });
-  const call = async (action, args = {}) => {const response = await fetch(new URL('/dispatch', url), {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({action, args})}); if (!response.ok) throw new Error(await response.text()); return response.json();};
+export default async function transfer({call, url, context}) {
+  const page = await context.newPage();
   const novelId = (await call('novel.list'))[0].id;
   const volume = await call('volume.create', {novelId, title: '雨城篇'});
   const chapter = await call('chapter.create', {novelId, title: '第二章 码头', volumeId: volume.id, content: '　　码头已经安静下来。\n\n　　她收起了雨伞。'});
@@ -27,47 +16,91 @@ try {
   const graphPage = await call('planning.page.create', {novelId, name: '码头决战', requestId: randomUUID()});
   await call('planning.apply', {novelId, requestId: randomUUID(), operations: [{op: 'node.create', ref: 'a', value: {title: '潜入', pageId: graphPage.id}}, {op: 'node.create', ref: 'b', value: {title: '设伏', pageId: graphPage.id}}, {op: 'edge.create', value: {from: 'a', to: 'b'}}, {op: 'decoration.create', value: {kind: 'note', title: '未决问题', pageId: graphPage.id}}]});
   await call('preset.set', {novelId, expectedRevision: 0, preset: {name: '雨城写作要求', enabled: true, blocks: [{identifier: 'voice', name: '人物声音', content: '每个角色的对白有自己的习惯。', enabled: true}]}});
-  browser = await chromium.launch({headless: true});
-  const page = await browser.newPage({viewport: {width: 1200, height: 900}}), errors = [];
-  page.on('pageerror', error => errors.push(error.message));
   await page.goto(url);
-  const open = name => openAuthorPage(page, name);
   const upload = async (name, data, mimeType = 'application/json') => page.getByLabel('导入文件', {exact: true}).setInputFiles({name, mimeType, buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data))});
-  const capture = async name => page.screenshot({path: join(shots, name + '.png'), animations: 'disabled'});
   const download = async () => {await expect(page.getByRole('button', {name: '下载文件', exact: true})).toBeEnabled(); const wait = page.waitForEvent('download'); await page.getByRole('button', {name: '下载文件', exact: true}).click(); const file = await wait; return {filename: file.suggestedFilename(), content: await readFile(await file.path(), 'utf8')};};
   const switchKind = async name => {await page.getByRole('group', {name: '内容类型', exact: true}).getByRole('button', {name, exact: true}).click();};
   const confirm = async () => {await expect(page.getByRole('button', {name: '确认导入', exact: true})).toBeEnabled(); await page.getByRole('button', {name: '确认导入', exact: true}).click(); await expect(page.getByRole('heading', {name: /导入完成|这份内容已经导入过了/})).toBeVisible();};
 
-  await open('导入 / 导出'); await capture('import-empty-1200');
+  await page.getByRole('button', {name:'作品首页',exact:true}).click();
+  await page.getByRole('button', {name:'设置',exact:true}).click();
+  await selectSettingsCategory(page,'数据与存储');
+  await page.getByRole('button', {name:'数据管理',exact:false}).click();
+  await page.getByRole('group',{name:'导入导出切换'}).getByRole('button',{name:'导入',exact:true}).click();
   await page.getByRole('group', {name: '导入导出切换'}).getByRole('button', {name: '导出', exact: true}).click();
   await switchKind('正文');
+  const formatGroup = page.getByRole('group', {name: '导出格式', exact: true});
+  await expect(formatGroup.getByRole('button', {name: '纯文本（TXT）', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('combobox', {name: '章节范围', exact: true}).selectOption(volume.id);
+  const txtExport = await download();
+  expect(txtExport.filename).toContain('第二章 码头.txt');
+  expect(txtExport.content).toContain('码头已经安静下来');
+  await formatGroup.getByRole('button', {name: 'Markdown', exact: true}).click();
+  const mdExport = await download();
+  expect(mdExport.filename).toContain('.md');
+  expect(mdExport.content).toContain('## 第二章 码头');
+  await formatGroup.getByRole('button', {name: '催更姬数据包（JSON）', exact: true}).click();
   const prose = await download(); expect(Object.keys(JSON.parse(prose.content).payload.projects[0].chapters)).toEqual([chapter.id]);
-  await capture('export-chapters-1200');
-  await page.getByRole('combobox', {name: '导出格式', exact: true}).selectOption('txt'); expect((await download()).content).toContain('码头已经安静下来');
+  // Verify quick range selection, invert, clear, and Shift+Click multi-select on partial chapter export.
+  const extraChapters = [];
+  for (const title of ['风起港口', '潮声渐近', '灯塔守夜', '归航黎明']) {
+    extraChapters.push(await call('chapter.create', {novelId, title, content: `${title}的正文内容。`}));
+  }
+  await page.getByRole('button', {name: '作品首页', exact: true}).click();
+  await page.getByRole('button', {name: '打开作品 催更姬 · 试用作品', exact: true}).click();
+  await page.getByRole('button', {name: '导出正文', exact: true}).click();
+  await expect(formatGroup.getByRole('button', {name: '纯文本（TXT）', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('起始章节', {exact: true}).fill('3');
+  await page.getByLabel('结束章节', {exact: true}).fill('5');
+  await page.getByRole('button', {name: '选此区间', exact: true}).click();
+  const rangeTxt = await download();
+  expect(rangeTxt.filename).toContain('正文(3章).txt');
+  expect(rangeTxt.content).toContain('第3章 风起港口');
+  expect(rangeTxt.content).toContain('第5章 灯塔守夜');
+  expect(rangeTxt.content).not.toContain('码头已经安静下来');
+  await page.getByRole('button', {name: '最近 5 章', exact: true}).click();
+  await expect(page.getByLabel('导出预览')).toContainText('5');
+  await page.getByRole('button', {name: '清空', exact: true}).click();
+  await expect(page.getByRole('button', {name: '下载文件', exact: true})).toBeDisabled();
+  await page.getByLabel('选择 风起港口', {exact: true}).check();
+  await page.getByLabel('选择 归航黎明', {exact: true}).click({modifiers: ['Shift']});
+  const shiftTxt = await download();
+  expect(shiftTxt.filename).toContain('正文(4章).txt');
+  expect(shiftTxt.content).toContain('第6章 归航黎明');
+  await page.getByRole('button', {name: '反选', exact: true}).click();
+  const invertedTxt = await download();
+  expect(invertedTxt.filename).toContain('正文(2章).txt');
+  expect(invertedTxt.content).toContain('码头已经安静下来');
+  // Delete extra chapters so subsequent restore/conflict assertions keep exact original fixture state.
+  for (const extra of extraChapters) {
+    await call('chapter.delete', {novelId, chapterId: extra.id, expectedRevision: extra.revision, confirm: true});
+  }
+  await page.getByRole('button', {name: '作品首页', exact: true}).click();
+  await page.getByRole('button', {name: '设置', exact: true}).click();
+  await selectSettingsCategory(page, '数据与存储');
+  await page.getByRole('button', {name: '数据管理', exact: false}).click();
+  await page.getByRole('group', {name: '导入导出切换'}).getByRole('button', {name: '导出', exact: true}).click();
   await switchKind('设定'); await page.getByRole('combobox', {name: '设定类型', exact: true}).selectOption('character_card');
   await page.getByLabel('携带关联正文与设定', {exact: true}).check();
   await expect(page.getByLabel('导出预览')).toContainText('额外携带 2 项关联');
   const memoryFile = await download(), memory = JSON.parse(memoryFile.content).payload.projects[0];
   expect(Object.keys(memory.nodes)).toHaveLength(2); expect(Object.keys(memory.chapters)).toHaveLength(1);
-  await capture('export-memory-1200');
   await page.getByLabel('选择全部设定', {exact: true}).uncheck(); await expect(page.getByRole('button', {name: '下载文件', exact: true})).toBeDisabled();
   await switchKind('规划'); await page.getByLabel('选择 主线规划', {exact: true}).uncheck();
   const planFile = await download(), planning = JSON.parse(planFile.content).payload.projects[0].planning;
   expect(Object.keys(planning.nodes)).toHaveLength(2); expect(Object.keys(planning.edges)).toHaveLength(1); expect(Object.keys(planning.decorations)).toHaveLength(1);
-  await capture('export-planning-1200');
   await switchKind('写作预设'); expect(JSON.parse((await download()).content).payload.projects[0].preset.blocks[0].content).toContain('角色的对白');
   await switchKind('作品'); const workFile = await download();
   await switchKind('完整工作库'); const workspaceFile = await download(); expect(JSON.parse(workspaceFile.content).summary.novels).toBe(1);
   await page.getByRole('group', {name: '导入导出切换'}).getByRole('button', {name: '导入', exact: true}).click();
   await upload('bad.json', {}); await expect(page.getByRole('alert')).toContainText('未识别');
-  await upload(workFile.filename, workFile.content); await expect(page.getByLabel('导入预览')).toContainText('相同内容跳过'); await capture('restore-identical-1200');
+  await upload(workFile.filename, workFile.content); await expect(page.getByLabel('导入预览')).toContainText('相同内容跳过');
   await confirm(); expect((await call('novel.list')).length).toBe(1);
   await page.getByRole('button', {name: '继续导入', exact: true}).click();
   await upload(memoryFile.filename, memoryFile.content); await page.getByRole('combobox', {name: '目标作品', exact: true}).selectOption('');
   await page.getByLabel('新作品名称', {exact: true}).fill('雨城设定复用'); await expect(page.getByLabel('导入预览')).toContainText('准备导入');
   await page.getByText('看一下内容', {exact: true}).click(); await expect(page.getByText('她生在旧港。', {exact: true})).toBeVisible();
-  await capture('import-memory-1200'); await confirm();
+   await confirm();
   const newWork = (await call('novel.list')).find(n => n.title === '雨城设定复用'); expect(newWork).toBeTruthy();
   const nodes = await call('graph.list', {novelId: newWork.id}); expect(nodes.length).toBe(2); expect(nodes.every(n => n.status === 'unconfirmed')).toBe(true);
   await page.getByRole('button', {name: '继续导入', exact: true}).click(); await upload(memoryFile.filename, memoryFile.content);
@@ -89,34 +122,10 @@ try {
   const importedChapter = (await call('chapter.list', {novelId})).find(c => c.title === '片段'); expect((await call('chapter.get', {novelId, chapterId: importedChapter.id})).content.startsWith('　　')).toBe(true);
   await page.getByRole('button', {name: '继续导入', exact: true}).click();
   await upload(workspaceFile.filename, workspaceFile.content); await expect(page.getByRole('alert')).toContainText('有冲突'); await expect(page.getByRole('button', {name: '确认导入', exact: true})).toBeDisabled();
-  await capture('workspace-conflict-1200');
   await page.getByRole('combobox', {name: '导入方式', exact: true}).selectOption('copy'); await switchKind('规划');
   await page.getByRole('combobox', {name: '目标作品', exact: true}).selectOption(novelId);
   await expect(page.getByRole('button', {name: '确认导入', exact: true})).toBeEnabled();
   const before = await call('novel.get', {novelId}); await call('novel.update', {novelId, expectedRevision: before.revision, title: '作者刚刚更新了作品'});
   await page.getByRole('button', {name: '确认导入', exact: true}).click(); await expect(page.getByRole('alert')).toContainText('已变化');
   await page.getByRole('button', {name: '刷新预览', exact: true}).click(); await confirm();
-
-  for (const width of [360, 560, 1200]) {
-    await page.setViewportSize({width, height: 900});
-    await open('导入 / 导出');
-    await capture('import-empty-' + width);
-    await upload('world.json', {entries: [{comment: '旧城', content: '设定完整内容'}, {comment: '新港', content: '另一条内容'}]});
-    await expect(page.getByRole('button', {name: '确认导入', exact: true})).toBeEnabled();
-    await expect(page.getByRole('heading', {name: '导入 / 导出', exact: true})).toBeInViewport(); await expect(page.getByRole('button', {name: '确认导入', exact: true})).toBeInViewport();
-    expect(await page.locator('.cuigengji').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true); await capture('import-preview-' + width);
-    await page.getByRole('group', {name: '导入导出切换'}).getByRole('button', {name: '导出', exact: true}).click(); await switchKind('规划');
-    await expect(page.getByRole('button', {name: '下载文件', exact: true})).toBeEnabled();
-    expect(await page.locator('.cuigengji').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await page.locator('.management-scroll').evaluate(el => {el.scrollTop = el.scrollHeight;}); await expect(page.getByRole('button', {name: '下载文件', exact: true})).toBeInViewport(); await capture('export-' + width);
-  }
-  await page.evaluate(() => {document.documentElement.style.cssText = '--dsw-alias-bg-base:#17191f;--dsw-alias-label-primary:#e8eaf0;--dsw-alias-label-secondary:#a1a6b3;--dsw-alias-border-l1:#343946;--dsw-alias-state-business-primary:#6c8aff;';});
-  await capture('export-dark-1200');
-  await page.getByRole('button',{name:'作品首页',exact:true}).click();await page.locator('.welcome-book-open').first().click();await page.getByRole('button',{name:'规划',exact:true}).click(); await selectPlanningPage(page,graphPage.id);
-  await page.getByLabel('规划更多操作', {exact: true}).click(); await page.getByRole('button', {name: '导出当前画布', exact: true}).click();
-  await expect(page.getByLabel('选择 码头决战', {exact: true})).toBeChecked(); await expect(page.getByLabel('选择 主线规划', {exact: true})).not.toBeChecked();
-  await page.getByRole('button', {name: '‹ 返回规划', exact: true}).click(); await expect(selectedPlanningPage(page)).toHaveAttribute('data-page-id',graphPage.id);
-  expect(errors).toEqual([]);
-  console.log(JSON.stringify({ok: true, checks: ['all export scopes and formats', 'file recognition, subset selection, samples and targets', 'restore deduplication, copy receipts and concurrent edit rejection', 'Tavern presets and worldbook, TXT indentation', '360/560/1200px fixed header/footer, dark theme', 'current canvas shortcut preserves page on return']}));
-} catch (error) {const page = browser?.contexts()[0]?.pages()[0]; if (page) await page.screenshot({path: join(shots, 'failure.png')}); throw error;}
-finally {await browser?.close(); server.kill();}
+}

@@ -1,3 +1,4 @@
+import { folderSize } from "../../cards/canvas/folders.js";
 import { assertGroupHierarchy } from "../../cards/directory/groups.js";
 import { scopePlanningFolders } from "./workspaces.js";
 const fail = (code, message) => {
@@ -64,6 +65,7 @@ function validatePlanning(board, novel) {
   for (const d of Object.values(decorations).filter((d2) => !d2.deleted)) if (d.groupId && (!board.groups[d.groupId] || board.groups[d.groupId].deleted || (board.groups[d.groupId].pageId ?? null) !== (d.pageId ?? null))) fail("INVALID_PLANNING", "\u6279\u6CE8\u4E0E\u6587\u4EF6\u5939\u987B\u5728\u540C\u4E00\u753B\u5E03");
   for (const group of Object.values(board.groups).filter((g) => !g.deleted)) {
     if (!validPage(group.pageId) || group.parentId && (board.groups[group.parentId]?.pageId ?? null) !== (group.pageId ?? null)) fail("INVALID_PLANNING", "\u6587\u4EF6\u5939\u4E0E\u7236\u6587\u4EF6\u5939\u987B\u5728\u540C\u4E00\u753B\u5E03");
+    folderSize(group, "INVALID_PLANNING");
     if (group.position != null && (!record(group.position) || !Number.isFinite(group.position.x) || !Number.isFinite(group.position.y))) fail("INVALID_PLANNING", "\u6587\u4EF6\u5939\u4F4D\u7F6E\u65E0\u6548");
   }
   if ([...Object.values(board.nodes), ...Object.values(board.edges)].some((v) => !record(v))) fail("INVALID_PLANNING", "\u89C4\u5212\u5BF9\u8C61\u65E0\u6548");
@@ -80,7 +82,6 @@ function validatePlanning(board, novel) {
     if (!n.deleted && n.parentId && (n.pageId ?? null) !== (board.nodes[n.parentId].pageId ?? null)) fail("INVALID_PLANNING", "\u7236\u5B50\u89C4\u5212\u987B\u5728\u540C\u4E00\u9875\u9762");
     for (const ref of n.chapterRefs) if (!record(ref) || !own(novel.chapters, ref.chapterId) || !novel.chapters[ref.chapterId]?.versions.some((v) => v.revision === ref.revision)) fail("INVALID_PLANNING", "\u5173\u8054\u7684\u6B63\u6587\u7248\u672C\u4E0D\u5B58\u5728");
     for (const id2 of n.memoryRefs) if (!own(novel.nodes, id2)) fail("INVALID_PLANNING", "\u5173\u8054\u8BBE\u5B9A\u4E0D\u5B58\u5728");
-    if (!n.deleted && n.status === "written" && !n.chapterRefs.length) fail("INVALID_PLANNING", "\u5DF2\u5199\u5165\u6B63\u6587\u7684\u89C4\u5212\u81F3\u5C11\u9700\u8981\u4E00\u4E2A\u6B63\u6587\u7248\u672C\u5173\u8054");
   }
   const duplicates = /* @__PURE__ */ new Set();
   for (const [id, e] of Object.entries(board.edges)) {

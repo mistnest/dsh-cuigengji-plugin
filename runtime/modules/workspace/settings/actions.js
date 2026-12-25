@@ -1,3 +1,4 @@
+import { placeCard } from "../cards/canvas/placement.js";
 import { memoryGroupAction, groupId } from "./rules/groups.js";
 import { memoryPageAction, memoryPageId } from "./rules/pages.js";
 import { organizeMemoryWorkspace } from "./rules/workspace.js";
@@ -5,17 +6,15 @@ import { memoryHistory, memoryVersionFields } from "./rules/history.js";
 import { memoryChangedFields, patchMemoryContent, validateMemoryMutation } from "./rules/edit.js";
 import { variableAction } from "../variables/index.js";
 import { authorizeDirectoryMove, moveDirectory } from "../cards/directory-move.js";
-import { settingRows } from "./query.js";
+import { settingRows, withSourceWarnings } from "./query.js";
 import { settingLayout } from "./layout.js";
 import { relationAction } from "./relations.js";
 import { cas, clone, fail, get, own, record, touch } from "../operations/records.js";
 import {
   appendMemoryVersion,
-  checkMemorySources,
   ensureMemoryVersions,
   memoryFields,
   memoryResult,
-  memorySourcesStale,
   memoryVersion,
   nodePosition,
   settingKinds
@@ -73,7 +72,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
     return result;
   }
   if (action === "graph.get") {
-    const result = memoryResult(get(n.nodes, a.nodeId, "\u8282\u70B9"));
+    const result = withSourceWarnings(n, memoryResult(get(n.nodes, a.nodeId, "\u8282\u70B9")));
     if (n.variables?.enabled && (actor.kind === "agent" || a.resolveVariables === true)) {
       const rendered = variableAction(
         n,
@@ -123,6 +122,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
       "graph.create",
       {
         ...a.value,
+        placementAnchor: source.id,
         novelId: n.id,
         pageId: source.pageId ?? null,
         groupId: a.value?.groupId === void 0 ? source.groupId ?? null : a.value.groupId
@@ -142,15 +142,21 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
     const folder = groupId(n, a.groupId), pageId = a.pageId === void 0 ? folder ? n.memoryGroups[folder].pageId ?? null : null : memoryPageId(n, a.pageId);
     if (folder && (n.memoryGroups[folder].pageId ?? null) !== pageId)
       fail("INVALID_INPUT", "\u8BBE\u5B9A\u4E0E\u6587\u4EF6\u5939\u987B\u5728\u540C\u4E00\u753B\u5E03");
+    const fields = memoryFields(a, n, true);
+    let placement = nodePosition(a);
+    if (actor.kind === "agent" && a.position === void 0) {
+      const nodes = Object.values(n.nodes).filter((v2) => !v2.deleted && (v2.pageId ?? null) === pageId).sort((a2, b) => a2.id.localeCompare(b.id));
+      const folders = Object.values(n.memoryGroups ?? {}).filter((g) => (g.pageId ?? null) === pageId);
+      placement = { position: placeCard("memory", n.cardImages, nodes, folders, void 0, a.placementAnchor ?? fields.dependsOn[0]) };
+    }
     const v = record({
       type: a.type,
       pageId,
       groupId: folder,
-      ...memoryFields(a, n, true),
-      ...nodePosition(a),
+      ...fields,
+      ...placement,
       deleted: false
     });
-    checkMemorySources(n, v);
     Object.assign(v, { versions: [memoryVersion(v, actor, a.reason || "\u521B\u5EFA\u8BBE\u5B9A")] });
     n.nodes[v.id] = v;
     touch(n);
@@ -191,8 +197,6 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
         v.groupId = null;
       }
       if (v.groupId && (n.memoryGroups[v.groupId].pageId ?? null) !== (v.pageId ?? null)) v.groupId = null;
-      if (v.status === "active" && memorySourcesStale(n, v)) v.status = "stale";
-      checkMemorySources(n, v);
     } else {
       if (v.deleted) fail("DELETED", "\u8282\u70B9\u5DF2\u5220\u9664");
       if (a.type !== void 0) {
@@ -214,7 +218,6 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
       }
       if (a.patch !== void 0) fields.content = patchMemoryContent(v.content, a.patch);
       Object.assign(v, fields, nodePosition(a));
-      checkMemorySources(n, v);
     }
     const changedFields = memoryChangedFields(previous, v);
     const changed = milestone || action === "graph.restore" || changedFields.length > 0 || deletedEdgeIds.length > 0;

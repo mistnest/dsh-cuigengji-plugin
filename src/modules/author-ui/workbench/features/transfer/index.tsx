@@ -27,7 +27,10 @@ export function TransferPage({call, run, busy, novelId, initial, onOpen, onBack,
   const presetShortcut = shortcutIntent === 'preset';
   const shortcutTargetId = initial?.selection?.novelId || novelId;
   const [library, setLibrary] = useState<Catalog | null>(null), [loadError, setLoadError] = useState('');
-  const [selection, setSelection] = useState<Selection>(initial?.selection || {kind: 'chapters', novelId}), [format, setFormat] = useState<ExportFormat>('package');
+  const initialSelection = initial?.selection || {kind: 'chapters' as const, novelId};
+  const [selection, setSelection] = useState<Selection>(initialSelection);
+  const [chapterFormat, setChapterFormat] = useState<ExportFormat>('txt');
+  const [format, setFormat] = useState<ExportFormat>(initialSelection.kind === 'chapters' ? 'txt' : 'package');
   const [exportReport, setExportReport] = useState<Report | null>(null), [exportError, setExportError] = useState('');
   const [file, setFile] = useState<TransferFile | null>(null), [identified, setIdentified] = useState<Inspection | null>(null);
   const [options, setOptions] = useState<ImportOptions>({}), [preview, setPreview] = useState<TransferPreview | null>(null);
@@ -77,7 +80,17 @@ export function TransferPage({call, run, busy, novelId, initial, onOpen, onBack,
     if (JSON.stringify(next) === JSON.stringify(options)) return;
     setOptions(next); setPreview(null); setResult(null); setNotice(''); requestId.current = crypto.randomUUID();
   };
-  const editExport = (value: Selection) => {setSelection(value); setExportReport(null); setNotice(''); if (value.kind !== 'chapters') setFormat('package');};
+  const editExport = (value: Selection) => {
+    const prevKind = selection.kind;
+    setSelection(value); setExportReport(null); setNotice('');
+    if (value.kind !== 'chapters') setFormat('package');
+    else if (prevKind !== 'chapters') setFormat(chapterFormat);
+  };
+  const pickExportFormat = (next: ExportFormat) => {
+    setFormat(next);
+    if (selection.kind === 'chapters') setChapterFormat(next);
+    setNotice('');
+  };
   const applyInspected = (value: TransferFile, info: Inspection, resolvedIntent?: ImportIntent, keepTarget?: {targetId?: string | null; title?: string}) => {
     setIdentified(info); setFile(value);
     const kind: ExportKind = resolvedIntent === 'preset' || resolvedIntent === 'creativeMemory' ? 'preset' : resolvedIntent || info.kind;
@@ -153,7 +166,20 @@ export function TransferPage({call, run, busy, novelId, initial, onOpen, onBack,
       : shortcutIntent === 'planning'
         ? '催更姬规划数据包，或含规划画布的作品备份（JSON）'
         : '催更姬数据包、酒馆角色卡／世界书／预设（自动转入创作记忆）、TXT、Markdown';
-  const footer = mode === 'export' ? <div className="transfer-footer"><span>{exportReport ? countLabel(exportReport.counts, selection.kind) : exportError || '选择要导出的内容'}<small>{format === 'package' ? '催更姬数据包 · JSON' : format === 'md' ? 'Markdown · UTF-8' : 'TXT · UTF-8'}</small></span><button className="primary" disabled={busy || !exportReport} onClick={exportFile}>下载文件</button></div>
+  const exportBook = library?.books.find(b => b.id === selection.novelId) || library?.books[0];
+  const selectedChapterMeta = mode === 'export' && selection.kind === 'chapters' && exportBook ? (() => {
+    const picked = selection.chapterIds !== undefined
+      ? exportBook.chapters.filter(c => selection.chapterIds!.includes(c.id))
+      : selection.volumeIds !== undefined
+        ? exportBook.chapters.filter(c => c.volumeId && selection.volumeIds!.includes(c.volumeId))
+        : exportBook.chapters;
+    return {
+      count: picked.length,
+      total: exportBook.chapters.length,
+      words: picked.reduce((sum, c) => sum + c.words, 0),
+    };
+  })() : null;
+  const footer = mode === 'export' ? <div className="transfer-footer"><span>{exportReport ? (selectedChapterMeta ? `已选 ${selectedChapterMeta.count} / ${selectedChapterMeta.total} 章 · 共 ${selectedChapterMeta.words.toLocaleString('zh-CN')} 字` : countLabel(exportReport.counts, selection.kind)) : exportError || '选择要导出的内容'}<small>{format === 'package' ? '催更姬数据包 · JSON' : format === 'md' ? 'Markdown · UTF-8' : '纯文本 TXT · UTF-8'}</small></span><button className="primary" disabled={busy || !exportReport} onClick={exportFile}>下载文件</button></div>
     : identified && !result ? <div className="transfer-footer"><span>{preview ? countLabel(preview.counts, importSelection?.kind || 'works', options.intent) : previewPending ? '正在核对内容…' : '选择范围与目标'}<small>{preview ? preview.target : '导入前自动备份当前工作库'}</small></span><button className="primary" disabled={busy || !preview?.valid || previewPending} onClick={confirmImport}>确认导入</button></div> : null;
   return <ManagementPage title={pageTitle} description={pageDescription} {...{onBack, backLabel}} documentClass="transfer-document" footer={footer}
     actions={shortcutIntent ? undefined : <div className="transfer-mode" role="group" aria-label="导入导出切换"><button disabled={busy} aria-pressed={mode === 'import'} onClick={() => {setMode('import'); setNotice('');}}>导入</button><button disabled={busy} aria-pressed={mode === 'export'} onClick={() => {setMode('export'); setNotice('');}}>导出</button></div>}>
@@ -163,10 +189,14 @@ export function TransferPage({call, run, busy, novelId, initial, onOpen, onBack,
       <KindPicker value={selection.kind} disabled={busy} change={kind => editExport(defaultSelection(kind, library, selection.novelId || novelId))}/>
       <p className="transfer-caption">{caption[selection.kind]}</p>
       <div className="transfer-grid"><section className="transfer-form" aria-label="导出范围"><ScopePicker key={`${selection.kind}:${selection.novelId}`} catalog={library} selection={selection} change={editExport} disabled={busy}/>
-        <label className="management-field">文件格式<select aria-label="导出格式" value={format} disabled={busy} onChange={e => {setFormat(e.target.value as ExportFormat); setNotice('');}}><option value="package">催更姬数据包（JSON）</option>{selection.kind === 'chapters' && <><option value="txt">纯文本（TXT）</option><option value="md">Markdown</option></>}</select></label>
+        {selection.kind === 'chapters' ? <div className="management-field">文件格式<div className="transfer-formats" role="group" aria-label="导出格式">
+          <button type="button" disabled={busy} aria-pressed={format === 'txt'} onClick={() => pickExportFormat('txt')}>纯文本（TXT）</button>
+          <button type="button" disabled={busy} aria-pressed={format === 'md'} onClick={() => pickExportFormat('md')}>Markdown</button>
+          <button type="button" disabled={busy} aria-pressed={format === 'package'} onClick={() => pickExportFormat('package')}>催更姬数据包（JSON）</button>
+        </div></div> : <p className="management-hint transfer-format-note">导出格式：催更姬数据包（JSON）</p>}
         {format === 'package' && ['memory', 'planning'].includes(selection.kind) && <label className="transfer-checkbox transfer-dependency-choice"><input type="checkbox" aria-label="携带关联正文与设定" disabled={busy} checked={!!selection.includeDependencies} onChange={e => editExport({...selection, includeDependencies: e.target.checked})}/><span>携带关联正文与设定<small>预览会列出额外带走的内容</small></span></label>}
-        {format !== 'package' && <p className="management-hint">仅导出当前正文与标题，版本历史保留在催更姬数据包中。</p>}
-      </section><aside className="transfer-summary" aria-label="导出预览"><h3>这次带走</h3>{exportReport ? <ReportSummary report={exportReport} kind={selection.kind}/> : <p className="management-hint" role={exportError ? 'alert' : 'status'}>{exportError || '正在读取所选范围…'}</p>}</aside></div>
+        {format !== 'package' && <p className="management-hint">仅导出所选章节的正文与标题，保留原章节序号；版本历史留在催更姬数据包中。</p>}
+      </section><aside className="transfer-summary" aria-label="导出预览"><h3>这次带走</h3>{exportReport ? <ReportSummary report={exportReport} kind={selection.kind} chapterWords={selectedChapterMeta?.words}/> : <p className="management-hint" role={exportError ? 'alert' : 'status'}>{exportError || '正在读取所选范围…'}</p>}</aside></div>
     </>}
     {mode === 'import' && <>
       <ImportSteps preview={!!identified} done={!!result}/>
@@ -213,9 +243,9 @@ function countLabel(value: Counts, kind: ExportKind, intent?: ImportIntent) {
   if (kind === 'planning') return `${value.beats} 个情节 · ${value.decorations} 个框与便签`;
   return intent === 'creativeMemory' ? `${value.presets} 份创作记忆` : `${value.presets} 套写作预设`;
 }
-function ReportSummary({report, kind, intent}: {report: Report; kind: ExportKind; intent?: ImportIntent}) {
+function ReportSummary({report, kind, intent, chapterWords}: {report: Report; kind: ExportKind; intent?: ImportIntent; chapterWords?: number}) {
   const c = report.counts;
-  const values = [{label: '作品', count: kind === 'workspace' || kind === 'works' ? c.works : 0}, {label: '章节', count: c.chapters}, {label: '设定', count: c.memory}, {label: '画布', count: c.pages}, {label: '情节', count: c.beats}, {label: '框与便签', count: c.decorations}, {label: intent === 'creativeMemory' ? '创作记忆' : '预设', count: c.presets}].filter(item => item.count > 0);
+  const values = [{label: '作品', count: kind === 'workspace' || kind === 'works' ? c.works : 0}, {label: '章节', count: c.chapters}, ...(kind === 'chapters' && typeof chapterWords === 'number' && c.chapters > 0 ? [{label: '字数', count: chapterWords}] : []), {label: '设定', count: c.memory}, {label: '画布', count: c.pages}, {label: '情节', count: c.beats}, {label: '框与便签', count: c.decorations}, {label: intent === 'creativeMemory' ? '创作记忆' : '预设', count: c.presets}].filter(item => item.count > 0);
   return <><dl className="transfer-counts">{values.map(v => <div key={v.label}><dd>{v.count.toLocaleString('zh-CN')}</dd><dt>{v.label}</dt></div>)}</dl>{!values.length && <p className="management-hint">所选范围为空</p>}
     {report.dependencies.length > 0 && <details className="transfer-dependencies" open><summary>额外携带 {report.dependencies.length} 项关联</summary><ul>{report.dependencies.map((d, i) => <li key={i}><small>{d.kind}</small>{d.title}</li>)}</ul></details>}
     {report.warnings.length > 0 && <details className="transfer-details"><summary>导入导出说明{report.warnings.length > 1 ? ' · ' + report.warnings.length : ''}</summary><ul>{report.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}

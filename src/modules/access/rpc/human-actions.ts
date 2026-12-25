@@ -7,8 +7,10 @@ import type {TransferService} from '../../library/archives/transfer-service.ts';
 import type {UpgradeCoordinator} from '../../library/upgrade/upgrade.ts';
 import type {UsageService} from '../../usage/reports/service.ts';
 import type {ExternalAccess} from '../../collaboration/grants/service.ts';
+import type {ComposerQuoteBridge} from '../../author-ui/desktop/composer-quote-bridge.ts';
 
 export interface HumanServices {
+  openStandalone?(sessionId:string,args:Row,signal:AbortSignal): Promise<void>;
   readonly dataRoot: string;
   dispatch(action: string, args: Row, actor: Row): Promise<unknown>;
   exportResponse?(root:string,action:string,args:Row,actor:Row,rpcId:string,signal:AbortSignal):Promise<ArrayBuffer>;
@@ -16,10 +18,12 @@ export interface HumanServices {
   workData?: Pick<WorkData, 'status' | 'export' | 'preview' | 'import'>;
   transfer?: Pick<TransferService, 'catalog' | 'inspect' | 'preview' | 'import' | 'exportPreview' | 'export'>;
   maintenance?: Pick<UpgradeCoordinator, 'status' | 'ensureReady' | 'verify'>;
+  updates?: {dispatch(action:string,args:Row):Promise<unknown>};
   desktopPet?: {sync(args: Row): Promise<unknown>};
   libraries?: Pick<LibraryRoots<{store: ProjectStore; maintenance: UpgradeCoordinator; workData: WorkData}>, 'current' | 'libraryEpoch' | 'use' | 'status' | 'inspect' | 'change'>;
   usage?: Pick<UsageService, 'dispatch'>;
   external?: Pick<ExternalAccess, 'status' | 'create' | 'update' | 'revoke' | 'records'>;
+  composerQuotes?: ComposerQuoteBridge;
 }
 
 import {readHistoryPolicy} from '../../library/records/history-policy.ts';
@@ -43,13 +47,24 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
   const {dispatch,workData,transfer,maintenance,desktopPet,libraries,usage,external}=services;
   const ensureReady = () => maintenance?.ensureReady();
   const dispatchRpc = async (payload: unknown, signal: AbortSignal, admitted=false, rpcId?:string): Promise<{ok: true; value: unknown} | ReturnType<typeof failure>> => {
-    if(libraries&&!admitted&&!String(record(payload) ? payload.action : '').startsWith('library.')&&!String(record(payload) ? payload.action : '').startsWith('usage.'))return libraries.use(()=>dispatchRpc(payload,signal,true,rpcId)).catch(failure);
+    if(libraries&&!admitted&&!(record(payload)&&payload.action==='standalone.open')&&!String(record(payload)?payload.action:'').startsWith('composer.quote.')&&!String(record(payload)?payload.action:'').startsWith('updates.')&&!String(record(payload) ? payload.action : '').startsWith('library.')&&!String(record(payload) ? payload.action : '').startsWith('usage.'))return libraries.use(()=>dispatchRpc(payload,signal,true,rpcId)).catch(failure);
     try {
       signal.throwIfAborted();
       if (!record(payload) || !HUMAN_ACTIONS.includes(payload.action)) throw invalid('无效的催更姬操作');
       const { action, args:input = {}, sessionId } = payload as {action: string; args?: unknown; sessionId?: string};
       const args=record(input)?{...input}:input;
       if (!record(args)) throw invalid('args 必须是对象');
+      if(action.startsWith('updates.')){
+        if(!services.updates)throw invalid('当前宿主暂不支持软件更新');
+        return {ok:true,value:await services.updates.dispatch(action,args)};
+      }
+      if(action.startsWith('composer.quote.')){
+        if(!services.composerQuotes)throw invalid('当前宿主暂不支持跨窗口引用');
+        if(typeof sessionId!=='string'||!sessionId.trim()||sessionId.length>512)throw Object.assign(new Error('请选择一个 DSH 会话'),{code:'SESSION_REQUIRED'});
+        if(action==='composer.quote.push')return {ok:true,value:services.composerQuotes.push(sessionId,args)};
+        if(action==='composer.quote.pull')return {ok:true,value:await services.composerQuotes.pull(sessionId,typeof args.waitMs==='number'?args.waitMs:15_000,signal)};
+        throw invalid('无效的引用操作');
+      }
       if(action.startsWith('usage.')){if(!usage)throw invalid('记账服务尚未就绪');delete args.__libraryRoot;delete args.__libraryEpoch;return {ok:true,value:await usage.dispatch(action,args)};}
       if((args.__libraryRoot&&args.__libraryRoot!==services.dataRoot)||(args.__libraryEpoch!==undefined&&args.__libraryEpoch!==libraries?.libraryEpoch))throw Object.assign(new Error('作品库已切换，旧页面的编辑已保留，请刷新后继续'),{code:'LIBRARY_CHANGED'});
       delete args.__libraryRoot;delete args.__libraryEpoch;
@@ -65,15 +80,29 @@ export function createHumanDispatcher(ctx: Context, services: HumanServices) {
       if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 512)) {
         throw invalid('sessionId 必须是有效的会话标识');
       }
-      if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'historyPolicy.set', 'context.readTrace', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
+      if (!action.startsWith('library.')&&!action.startsWith('transfer.') && !['activity.today','activity.stats','pet.desktop','novel.list', 'novel.create', 'novel.import', 'legacy.preview', 'settings.get', 'historyPolicy.set', 'maintenance.status', 'maintenance.verify', 'workspace.status', 'workspace.export', 'workspace.preview', 'workspace.import'].includes(action) && !sessionId) {
         throw Object.assign(new Error('请选择一个 DSH 会话'), { code: 'SESSION_REQUIRED' });
       }
       if(rpcId && services.exportResponse && ['workspace.export','novel.export','transfer.export'].includes(action)){
         await ensureReady();
         return {ok:true,value:await services.exportResponse(services.dataRoot,action,args,{kind:'human',sessionId},rpcId,signal)};
       }
+      if (action === 'standalone.open') {
+        if (!services.openStandalone || !sessionId) throw invalid('当前宿主暂不支持独立窗口');
+        // Check admission on either side of the wait, never hold a reader while Edge starts.
+        const epoch=libraries?.libraryEpoch;
+        const check=async()=>{
+          signal.throwIfAborted();
+          if(libraries?.libraryEpoch!==epoch)throw new Error('作品库已切换，请重新打开独立窗口');
+        };
+        if(libraries)await libraries.use(check);
+        await services.openStandalone(sessionId,{...args,libraryEpoch:epoch},signal);
+        if(libraries)await libraries.use(check);
+        else signal.throwIfAborted();
+        return {ok:true,value:{opened:true}};
+      }
       if (action === 'settings.get') {
-        return { ok: true, value: { dataRoot:services.dataRoot,historyPolicy:await readHistoryPolicy(services.dataRoot),libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
+        return { ok: true, value: { standaloneAvailable:!!services.openStandalone,dataRoot:services.dataRoot,historyPolicy:await readHistoryPolicy(services.dataRoot),libraryEpoch:libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies['@deepseek-ai/dsh-tools'] } };
       }
       if(action.startsWith('library.')){
         if(!libraries)throw invalid('作品库管理服务未初始化');

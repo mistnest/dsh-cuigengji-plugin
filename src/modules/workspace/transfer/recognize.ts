@@ -13,7 +13,7 @@ const labels: Record<ExportKind, string> = {works: '催更姬作品备份', chap
 const fileTitle = (name: string) => name.replace(/^.*[\\/]/, '').replace(/\.(json|png|md|txt)$/i, '').slice(0, 200) || '导入内容';
 const hasActiveSettings = (n: Novel) => Object.values(n.nodes).some(m => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0;
 const hasActiveChapters = (n: Novel) => Object.values(n.chapters).some(c => !c.deleted);
-const hasCreativeMemoryOrPreset = (n: Novel) => Boolean(n.preset) || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim().length > 0);
+const hasCreativeMemoryOrPreset = (n: Novel) => Boolean(n.preset) || n.memoryCollection?.items.length || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim().length > 0);
 const hasPlanningContent = (n: Novel) => Boolean(n.planning || n.plan);
 
 export function recognize(file: TransferFile, options: ImportOptions = {}): Recognized {
@@ -122,7 +122,7 @@ function promptPreset(raw: Record<string, unknown>, options: ImportOptions, titl
   const selected = options.orderId ?? String((orders.find(o => String(o.character_id) === '100001') || orders[0])?.character_id ?? '');
   const value = Array.isArray(raw.blocks) ? {...validatePreset(raw), enabled: false} : importPreset(raw, selected || undefined);
   const n = newNovel(title || String(raw.name), `import-${fingerprint}`);
-  n.preset = {...value, revision: 1};
+  n.preset = {...value, enabled:options.intent==='creativeMemory' && raw.enabled!==false && (!object(raw.data)||raw.data.enabled!==false) && (!Array.isArray(raw.blocks)||raw.enabled===true), revision: 1};
   return {fingerprint, label: '提示词预设', kind: 'preset', restorable: false, projects: [n], warnings: value.warnings || [],
     orderId: selected, orders: orders.map(o => ({id: String(o.character_id), name: String(o.character_id) === '100001' ? '酒馆通用排列' : `排列方案 ${o.character_id}`}))};
 }

@@ -54,7 +54,9 @@ function novelAction(state, n, action, a, binding) {
     return {
       ...n,
       creativeMemory: void 0,
+      memoryCollection: void 0,
       cardImages: void 0,
+      annotations: void 0,
       tavernSources: void 0,
       planning: void 0,
       plan: void 0,

@@ -22,7 +22,7 @@ const modules = Object.freeze({
   variables: module("variables", "\u53EF\u9009\u5267\u60C5\u53D8\u91CF\u4E0E\u72B6\u6001\u7EF4\u62A4"),
   revise: module("revise", "\u5BA1\u9605\u4E0E\u4FEE\u8BA2\u89C4\u5219")
 });
-const sections = /* @__PURE__ */ new Set([...Object.keys(modules), "preset", "all"]);
+const sections = /* @__PURE__ */ new Set([...Object.keys(modules), "creativeMemory", "preset", "all"]);
 async function readGuidance({
   store,
   actor,
@@ -33,7 +33,7 @@ async function readGuidance({
   if (typeof section !== "string" || !sections.has(section)) throw new Error(`\u672A\u77E5\u5199\u4F5C\u6307\u5F15\u6A21\u5757\uFF1A${section}`);
   const binding = await (resolveBinding ? resolveBinding(actor.sessionId) : store.dispatch("binding.get", {}, actor));
   const target = novelId || binding?.activeNovelId || binding?.novelId || null;
-  const selected = section === "all" ? Object.values(modules) : section === "preset" ? [] : [modules[section]];
+  const selected = section === "all" ? Object.values(modules) : section === "preset" || section === "creativeMemory" ? [] : [modules[section]];
   let preset = null;
   if (section === "preset" || section === "all") {
     if (target) preset = await store.dispatch("preset.read", { novelId: target }, actor);
@@ -51,6 +51,7 @@ async function readGuidance({
     section,
     novelId: target,
     modules: selected,
+    ...target && (section === "all" || section === "creativeMemory") ? { effectiveMemory: await store.dispatch("creativeMemory.read", { novelId: target, view: "effective" }, actor) } : {},
     ...preset ? { preset } : {},
     usage: "\u6309\u9700\u8BFB\u53D6\u5BF9\u5E94\u7684\u89C4\u5219\u6A21\u5757\u5373\u53EF\uFF0C\u5DF2\u8BFB\u6A21\u5757\u5728\u540C\u4E00\u4F1A\u8BDD\u5185\u53EF\u76F4\u63A5\u590D\u7528\uFF1B\u53C2\u8003\u793A\u4F8B\u76F8\u5BF9\u5404\u6A21\u5757\u7684 resourceBase \u8BFB\u53D6\u3002"
   };

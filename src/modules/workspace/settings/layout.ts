@@ -1,3 +1,5 @@
+import {folderSize} from '../cards/canvas/folders.ts';
+import {groupId} from './rules/groups.ts';
 import type { Novel } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
 import {defaultHistoryPolicy, type HistoryPolicy} from '../cleanup/policy.ts';
@@ -25,7 +27,10 @@ function applyLayout(novel: Novel, args: Row, actor: Row, policy: HistoryPolicy)
     cas(node, item);
     if (node.deleted) fail('DELETED', '节点已删除');
     if (item.position == null) fail('INVALID_INPUT', '布局需要有限坐标');
-    return { node, ...nodePosition(item) };
+    const target = item.groupId === undefined ? node.groupId : groupId(novel,item.groupId);
+    if (target && (novel.memoryGroups?.[target]?.pageId ?? null) !== (node.pageId ?? null))
+      fail('INVALID_INPUT','设定与文件夹须在同一画布');
+    return { node, target, ...nodePosition(item) };
   });
   const folderChanges = folders.map((item) => {
     if (!item || typeof item.groupId !== 'string' || ids.has(item.groupId))
@@ -34,15 +39,17 @@ function applyLayout(novel: Novel, args: Row, actor: Row, policy: HistoryPolicy)
     const folder = get(novel.memoryGroups || {}, item.groupId, '文件夹');
     cas(folder, item);
     if (item.position == null) fail('INVALID_INPUT', '文件夹布局需要有限坐标');
-    return { folder, ...nodePosition(item) };
+    return { folder, size:folderSize(item), ...nodePosition(item) };
   });
-  for (const { node, position } of changes) {
+  for (const { node, position, target } of changes) {
     ensureMemoryVersions(node, actor);
     node.position = position;
+    if (target !== undefined) node.groupId = target;
     touch(node);
     appendMemoryVersion(node, actor, '调整设定位置', policy);
   }
-  for (const { folder, position } of folderChanges) {
+  for (const { folder, position, size } of folderChanges) {
+    Object.assign(folder,size);
     folder.position = position;
     touch(folder);
   }
@@ -80,7 +87,7 @@ export async function settingLayout(novel: Novel, action: string, args: Row, act
       folders: placements
         .filter(([id]) => own(novel.memoryGroups || {}, id))
         .map(([groupId, position]) => ({
-          groupId,
+          groupId, width:null, height:null,
           position,
           expectedRevision: novel.memoryGroups![groupId].revision,
         })),

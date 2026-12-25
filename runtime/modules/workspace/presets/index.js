@@ -73,7 +73,8 @@ function importPreset(input, orderId) {
       }
       fail(`\u6392\u5217\u5F15\u7528\u4E86\u4E0D\u5B58\u5728\u7684\u6761\u76EE\uFF1A${item.identifier}`);
     }
-    add(map.get(item.identifier), item.enabled ?? map.get(item.identifier).enabled ?? true);
+    const prompt = map.get(item.identifier);
+    add(prompt, item.enabled !== false && prompt.enabled !== false);
   }
   for (const p of data.prompts) add(p, order ? false : p.enabled !== false);
   const warnings = ["\u5BFC\u5165\u540E\u6574\u4F53\u505C\u7528\uFF0C\u6838\u5BF9\u540E\u542F\u7528\u5E76\u4FDD\u5B58\u3002\u542F\u7528\u6761\u76EE\u7684\u6B63\u6587\u6309\u5F53\u524D\u5217\u8868\u987A\u5E8F\u52A0\u5165\u5199\u4F5C\u8981\u6C42\u3002", "\u4EC5\u4F7F\u7528\u63D0\u793A\u8BCD\u5185\u5BB9\uFF1B\u9152\u9986\u6D88\u606F\u89D2\u8272\u3001\u89E6\u53D1\u3001\u63D2\u5165\u6DF1\u5EA6\u53CA\u88C5\u586B\u89C4\u5219\u4E0D\u6267\u884C\u3002\u6A21\u578B\u548C\u91C7\u6837\u53C2\u6570\u7531 DSH \u7BA1\u7406\uFF0C\u539F\u59CB\u6587\u4EF6\u968F\u5907\u4EFD\u4FDD\u7559\u3002"];

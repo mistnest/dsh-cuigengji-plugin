@@ -39,9 +39,9 @@ function registerTools(ctx, { libraries, dispatch, guidanceDispatch, maintenance
   }
   ctx.tools.register(defineTool({
     name: "cuigengji_guidance",
-    description: "\u6309\u9700\u8BFB\u53D6\u50AC\u66F4\u59EC\u5199\u4F5C\u6307\u5F15\uFF0C\u4F7F\u7528 {section,args?}\uFF0C\u4E0E\u5185\u5BB9\u5DE5\u5177\u7684 {action,args} \u4E0D\u540C\u3002\u5173\u95ED\u6301\u7EED\u6307\u5F15\u540E\u4ECD\u53EF\u7528\uFF1Acore \u662F\u57FA\u7840\u89C4\u5219\uFF0Cproject/write/plan/memory/revise \u662F\u5BF9\u5E94\u89C4\u8303\uFF0Cvariables \u662F\u53EF\u9009\u5267\u60C5\u53D8\u91CF\u89C4\u8303\uFF0Cpreset \u662F\u5F53\u524D\u4F5C\u54C1\u9884\u8BBE\uFF0Call \u8FD4\u56DE\u5168\u90E8\u89C4\u5219\u4E0E\u9884\u8BBE\u3002\u672A\u9009\u4F5C\u54C1\u4ECD\u8FD4\u56DE\u57FA\u7840\u89C4\u5219\uFF0C\u5E76\u6CE8\u660E\u9884\u8BBE\u4E0D\u53EF\u7528\uFF1B\u53C2\u8003\u6587\u4EF6\u76F8\u5BF9\u8FD4\u56DE\u7684 resourceBase \u8BFB\u53D6\u3002",
+    description: "\u6309\u9700\u8BFB\u53D6\u50AC\u66F4\u59EC\u5199\u4F5C\u6307\u5F15\uFF0C\u4F7F\u7528 {section,args?}\uFF0C\u4E0E\u5185\u5BB9\u5DE5\u5177\u7684 {action,args} \u4E0D\u540C\u3002\u5173\u95ED\u6301\u7EED\u6307\u5F15\u540E\u4ECD\u53EF\u7528\uFF1Acore \u662F\u57FA\u7840\u89C4\u5219\uFF0Cproject/write/plan/memory/revise \u662F\u5BF9\u5E94\u89C4\u8303\uFF0Cvariables \u662F\u53EF\u9009\u5267\u60C5\u53D8\u91CF\u89C4\u8303\uFF0CcreativeMemory \u662F\u5F53\u524D\u751F\u6548\u8BB0\u5FC6\uFF0Cpreset \u662F\u65E7\u7248\u5B58\u6863\uFF0Call \u8FD4\u56DE\u5168\u90E8\u89C4\u5219\u4E0E\u9884\u8BBE\u3002\u672A\u9009\u4F5C\u54C1\u4ECD\u8FD4\u56DE\u57FA\u7840\u89C4\u5219\uFF0C\u5E76\u6CE8\u660E\u9884\u8BBE\u4E0D\u53EF\u7528\uFF1B\u53C2\u8003\u6587\u4EF6\u76F8\u5BF9\u8FD4\u56DE\u7684 resourceBase \u8BFB\u53D6\u3002",
     parameters: {
-      section: { type: "string", enum: ["core", "project", "write", "plan", "memory", "revise", "variables", "preset", "all"], required: true },
+      section: { type: "string", enum: ["core", "project", "write", "plan", "memory", "revise", "variables", "creativeMemory", "preset", "all"], required: true },
       args: { type: "object", additionalProperties: true, description: "\u53EF\u9009 novelId\uFF1B\u4E0D\u4F20\u5219\u4F7F\u7528\u672C\u4F1A\u8BDD\u5F53\u524D\u4F5C\u54C1\u3002" }
     },
     output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },

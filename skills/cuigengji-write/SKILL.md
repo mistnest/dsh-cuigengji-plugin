@@ -5,13 +5,13 @@ description: 按作者意图写作或续写小说正文，直接写入章节并�
 
 # 正文写作与直写落盘
 
-共享协作规则：shared-canvas-v19。
+共享协作规则：shared-canvas-v20。
 
 ## 动笔前快速对齐上下文
 
 1. 定位目标章节，读取当前正文或紧邻前文（长文有 `nextStart` 时带同一 `expectedRevision` 续读所需段落）。没有大纲时直接按作者交代的方向动笔。
 2. 已知本章、出场人物与对应情节卡 ID 时，用 `cuigengji_context` 的 `context.readMany` 一次取回原文；未关联设定时用 `graph.list` 按名字或关键词检索，必要时 `graph.get` / `edge.list` 核对人物现状、关系与知情范围（`knownBy`）。
-3. 扫一眼 `novel.handoff` 中的创作记忆标题；涉及整卷视角、文风基调或重要伏笔回收时，用 `creativeMemory.read` 核对原段约定。关键动机或主线走向确实缺失时先简短问清，其余细节自然展开。
+3. 遵循已自动提供的本书创作记忆。子 Agent 先 novel.focus，未聚焦时先用 creativeMemory.read 的 effective 视图查目标作品。关键动机或主线走向确实缺失时先简短问清，其余细节自然展开。
 
 ## 写出有质感的场景
 
@@ -37,6 +37,19 @@ description: 按作者意图写作或续写小说正文，直接写入章节并�
 ```
 
 若遇到 `CONFLICT`，保留刚写好的草稿，读取最新章节内容合并后再提交。
+
+## 同时保存正文和关联资料
+
+正文和设定或规划需要同时生效时，可一次调用 `cuigengji_context`。以下示例在新章内引入人物并记录来源，实际调用时替换示例内容、作品和请求 ID。
+
+```json
+{"action":"context.commitBatch","args":{"novelId":"BOOK","requestId":"UNIQUE","items":[
+  {"action":"chapter.create","ref":"chapter","args":{"title":"第三章 灯船","content":"小雪提着灯笼走到船头。"}},
+  {"action":"graph.create","args":{"type":"character_card","name":"小雪","summary":"提灯人","sources":[{"chapterId":{"$ref":"chapter"}}]}}
+]}}
+```
+
+合写支持 `chapter.create/update`、`graph.create/update/updateMany`、`planning.apply` 的节点创建和修改、`creativeMemory.update`、`annotation.create/update/resolve`。DSH 内还支持设定和规划关系的创建与修改。独立修改仍可用单项工具。
 
 ## 写后顺手维护关联资料
 

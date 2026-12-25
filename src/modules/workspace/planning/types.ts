@@ -9,7 +9,7 @@ export interface PlanningNode {
   actor?: { kind: string; sessionId?: string | null };
 }
 export interface PlanningEdge { id: string; revision: number; from: string; to: string; type: 'next' | 'requires' | 'alternative'; label: string; deleted: boolean }
-export interface PlanningGroup { id: string; revision: number; name: string; summary: string; parentId?:string|null; pageId?:string|null; position?:Point|null; deleted?: boolean }
+export interface PlanningGroup { width?:number|null; height?:number|null; id: string; revision: number; name: string; summary: string; parentId?:string|null; pageId?:string|null; position?:Point|null; deleted?: boolean }
 export interface PlanningPage extends PlanningGroup {}
 export interface Decoration {
   id:string; revision:number; pageId:string|null; groupId?:string|null; kind:'note'|'frame'; title:string; content:string;
@@ -62,6 +62,7 @@ export type Operation =
 export interface PlanningArgs {
   value?: Partial<PlanningNode>;
   requestId?:string; expectedSequence?:number; transactionId?:string; operations?:Operation[]; reason?:string;
+  width?:number|null;height?:number|null;position?:Point|null;
   nodeId?:string;groupId?:string|null;pageId?:string|null;name?:string;summary?:string;expectedRevision?:number;confirm?:boolean;
   query?:string;includeDeleted?:boolean;parentId?:string|null;status?:string;thread?:string;
   after?:number;offset?:number;limit?:number;resourceOffset?:number;side?:'in'|'out';

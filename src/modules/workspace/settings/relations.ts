@@ -2,7 +2,7 @@ import type { Novel } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
 import { memoryPageId } from './rules/pages.ts';
 import { cas, fail, get, record, touch } from '../operations/records.ts';
-import { checkMemorySources, memoryFields } from './records.ts';
+import { memoryFields } from './records.ts';
 
 export function relationAction(novel: Novel, action: string, args: Row): unknown {
   if (action === 'edge.get') return get(novel.edges, args.edgeId, '关系');
@@ -71,7 +71,6 @@ export function relationAction(novel: Novel, action: string, args: Row): unknown
     }
     touch(edge);
   }
-  checkMemorySources(novel, edge);
   touch(novel);
   return edge;
 }

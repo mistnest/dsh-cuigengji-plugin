@@ -1,3 +1,4 @@
+import {memoryStyles} from './features/creative-memory/style.ts';
 import {visualStyles} from './visual.ts';
 import {selectStyles} from './shared/select-style.ts';
 import {graphStyles} from './shared/graph-style.ts';
@@ -10,16 +11,15 @@ import {organizedStyles} from './shared/organized-style.ts';
 import {settingsStyles} from './shared/settings/style.ts';
 import {canvasExportStyles} from './shared/canvas-export-style.ts';
 import {documentStyles} from './shared/document-style.ts';
+import {annotationStyles} from './features/chapters/annotation-style.ts';
 import {manuscriptSearchStyles} from './features/chapters/search-style.ts';
 import {chapterStudioStyles} from './features/chapters/studio-style.ts';
 import {proseDiffStyles} from './shared/prose-diff-style.ts';
 import {cardComparisonStyles} from './shared/card-comparison-style.ts';
 import {cleanupStyles} from './shared/cleanup-style.ts';
 import {cardImageStyles} from './shared/card-images-style.ts';
-import {readTraceStyle} from './shared/read-trace-style.ts';
 
 export const styles = `
-${readTraceStyle}
 .cuigengji { color:var(--dsw-alias-label-primary,#252936); font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif); font-size:13px; padding:14px; height:100%; overflow:auto; box-sizing:border-box; }
 .cuigengji * { box-sizing:border-box; }
 
@@ -72,9 +72,14 @@ ${readTraceStyle}
 .cuigengji .empty { padding:24px 16px; color:var(--dsw-alias-label-secondary,#737780); line-height:1.8; }
 .cuigengji .menu { position:relative; }
 .cuigengji .menu>summary { cursor:pointer; list-style:none; padding:8px; min-height:36px; font-size:13px; border-radius:6px; }
-.cuigengji .menu[open]>summary { background:var(--dsw-alias-interactive-bg-hover,var(--cg-wash,#f1f2f5)); }
-.cuigengji .menu-panel { position:absolute; right:0; top:100%; z-index:20; width:180px; padding:8px; border:1px solid var(--cg-line,#ddd); border-radius:8px; background:var(--dsw-alias-bg-base,#fff); box-shadow:0 8px 24px #0002; max-height:65vh; overflow:auto; }
-.cuigengji .menu-panel button { display:block; width:100%; text-align:left; margin:2px 0; }
+.cuigengji .menu[open]>summary:not(.primary) { background:var(--dsw-alias-interactive-bg-hover,var(--cg-wash,#f1f2f5)); }
+.cuigengji .menu-panel {position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:180px;padding:5px;border:1px solid var(--cg-line);border-radius:10px;background:var(--cg-paper);box-shadow:0 10px 28px #00000018,0 2px 6px #0000000a;max-height:65vh;overflow:auto;}
+.cuigengji .menu-panel button:not(.primary) {display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:6px 10px;margin:0;border:0;background:transparent;border-radius:6px;font-size:12.5px;line-height:1.4;text-align:left;}
+.cuigengji .menu-panel button:not(.primary):not(:disabled):hover {background:var(--cg-wash);color:var(--cg-ink);}
+.cuigengji .menu-panel button.danger:not(:disabled):hover {background:color-mix(in srgb,var(--cg-danger) 9%,var(--cg-paper));color:var(--cg-danger);}
+.cuigengji .menu-panel button.primary {display:flex;align-items:center;width:100%;justify-content:center;text-align:center;min-height:32px;padding:6px 12px;margin-top:6px;border:0;border-radius:7px;background:var(--cg-accent);color:var(--dsw-alias-label-on-color,#fff);}
+.cuigengji .menu-panel button.primary:disabled {opacity:.45;}
+.cuigengji .menu>summary.primary:hover,.cuigengji .menu[open]>summary.primary {background:var(--cg-accent);color:var(--dsw-alias-label-on-color,#fff);filter:brightness(.92);}
 .cuigengji .settings-panel { width:min(300px,calc(100cqw - 24px)); }
 .cuigengji .chapter-workspace { flex:1; display:flex; min-width:0; min-height:0; overflow:hidden; }
 .cuigengji .chapter-directory { position:relative; width:100%; min-height:0; padding:16px; overflow:auto; overscroll-behavior:none; background:color-mix(in srgb,var(--dsw-alias-label-primary,#252936) 2%,var(--dsw-alias-bg-base,#fff)); }
@@ -227,8 +232,8 @@ ${readTraceStyle}
 .cuigengji .module-heading {padding-top:8px;padding-bottom:10px;}
 .cuigengji .module-heading > .muted {margin:4px 0 10px;}
 .cuigengji .row > h2 {margin:0;}
-.cuigengji .menu-panel button {border:0;background:transparent;}
-.cuigengji button:not(:disabled):hover,.cuigengji .menu>summary:hover {background:var(--dsw-alias-bg-layer-1,#f0f2f7);}
+
+.cuigengji button:not(:disabled):hover,.cuigengji .menu>summary:not(.primary):hover {background:var(--dsw-alias-bg-layer-1,#f0f2f7);}
 .cuigengji button.primary:hover {background:var(--dsw-alias-state-business-primary,#4d6bfe);filter:brightness(.95);}
 .cuigengji .memory-detail article.manuscript {min-height:0;padding-bottom:16px;}
 .cuigengji .memory-overview .segmented {width:fit-content;max-width:100%;}
@@ -238,7 +243,8 @@ ${readTraceStyle}
 .cuigengji .prose-tools button {min-height:30px;padding:4px 8px;font-size:12px;}
 .cuigengji .editor-heading {padding-top:16px;padding-bottom:12px;}
 .cuigengji .preset-layout {margin-top:12px;}
-.cuigengji .directory-collapsed .directory-heading > .primary {display:none;}
+@container(min-width:760px){.cuigengji .directory-collapsed .directory-heading > .primary {width:32px;font-size:0;padding:0;}}
+@container(min-width:760px){.cuigengji .directory-collapsed .directory-heading > .primary::before {content:'＋';font-size:16px;}}
 
 /* One stable toolbar; document actions never float among the paragraphs. */
 .cuigengji .navigation-tabs button.selected {background:transparent;font-weight:600;}
@@ -246,7 +252,7 @@ ${readTraceStyle}
 .cuigengji .chapter-title {min-width:0;}
 .cuigengji .chapter-toolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
 .cuigengji .chapter-toolbar .prose-tools {margin:0;gap:4px;}
-.cuigengji .chapter-toolbar .prose-tools button {min-height:36px;font-size:13px;padding:7px 10px;}
+.cuigengji .chapter-toolbar .prose-tools button,.cuigengji .chapter-toolbar .prose-display>summary {display:inline-flex;align-items:center;justify-content:center;height:32px;min-height:32px;font-size:12.5px;padding:0 10px;}
 .cuigengji .quiet-button,.cuigengji .directory-back {border-color:transparent;background:transparent;}
 .cuigengji .chapter-main .editor-scroll.is-editing {display:block;}
 .cuigengji .chapter-main textarea.manuscript {display:block;min-height:240px;resize:none;overflow:hidden;border:0;border-radius:0;background:transparent;box-shadow:none;}
@@ -255,7 +261,10 @@ ${readTraceStyle}
 .cuigengji .chapter-main .savebar > div {flex:1;min-width:0;font-size:12px;line-height:1.6;}
 .cuigengji .chapter-main .savebar > div > span {display:block;}
 .cuigengji .auto-savebar {padding-top:8px;padding-bottom:8px;}
-.cuigengji .auto-savebar > div {display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.cuigengji .auto-savebar .chapter-save-state {display:inline-flex;align-items:center;gap:10px;}
+.cuigengji .auto-savebar .chapter-save-state button {background:transparent;color:var(--cg-accent);font-weight:500;border:0;font-size:13px;min-height:26px;padding:2px 4px;}
+.cuigengji .auto-savebar .chapter-save-state button:hover {text-decoration:underline;}
+.cuigengji .auto-savebar > div {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
 .cuigengji .flow-context {display:flex;align-items:flex-start;gap:8px;margin:16px 0 24px;padding:12px;background:var(--dsw-alias-bg-layer-1,#f6f7fa);border-radius:8px;}
 .cuigengji .flow-context > div {flex:1;min-width:0;}
 .cuigengji .flow-context small {display:block;color:var(--dsw-alias-label-secondary,#737780);margin-bottom:6px;}
@@ -280,4 +289,4 @@ ${readTraceStyle}
  .cuigengji .chapter-main .manuscript {padding-left:8px;padding-right:8px;}
  .cuigengji .chapter-toolbar {gap:8px;}
 }
-` + visualStyles + selectStyles + graphStyles + managementStyles + transferStyles + welcomeStyles + batchStyles + navigationStyles + organizedStyles + settingsStyles + canvasExportStyles + documentStyles + manuscriptSearchStyles + proseDiffStyles + chapterStudioStyles + cardComparisonStyles + cleanupStyles + cardImageStyles;
+` + visualStyles + selectStyles + graphStyles + managementStyles + transferStyles + welcomeStyles + batchStyles + navigationStyles + organizedStyles + settingsStyles + canvasExportStyles + documentStyles + manuscriptSearchStyles + proseDiffStyles + chapterStudioStyles + annotationStyles + cardComparisonStyles + cleanupStyles + cardImageStyles + memoryStyles;

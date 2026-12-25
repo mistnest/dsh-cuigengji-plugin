@@ -17,14 +17,28 @@ export const transferStyles = `
 .cuigengji .transfer-counts dt {font-size:11px;color:var(--cg-muted);margin-top:7px;}
 .cuigengji .transfer-filter-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
 .cuigengji .transfer-book-field select,.cuigengji .transfer-filter select,.cuigengji .transfer-filter-pair select {width:100%;}
-.cuigengji .transfer-selection {border:1px solid var(--cg-line);border-radius:10px;overflow:hidden;margin:16px 0 22px;}
-.cuigengji .transfer-selection-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--cg-wash);border-bottom:1px solid var(--cg-line);}
+.cuigengji .transfer-selection {border:1px solid var(--cg-line);border-radius:10px;overflow:hidden;margin:12px 0 22px;}
+.cuigengji .transfer-range-bar {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 14px;margin:14px 0 10px;}
+.cuigengji .transfer-range-inputs {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--cg-muted);}
+.cuigengji .transfer-range-inputs input {width:56px;min-width:0;height:30px;padding:3px 7px;border-radius:7px;background:var(--cg-paper);color:var(--cg-ink);font-size:12px;text-align:center;font-variant-numeric:tabular-nums;}
+.cuigengji .transfer-range-inputs button.transfer-range-apply {min-height:30px;padding:4px 10px;font-size:12px;border-color:color-mix(in srgb,var(--cg-accent) 35%,var(--cg-line));color:var(--cg-accent);background:var(--cg-wash);}
+.cuigengji .transfer-range-inputs button.transfer-range-apply:hover {background:color-mix(in srgb,var(--cg-accent) 14%,var(--cg-paper));}
+.cuigengji .transfer-range-presets {display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+.cuigengji .transfer-range-presets button {border:0;background:transparent;color:var(--cg-muted);font-size:12px;padding:4px 8px;min-height:28px;border-radius:7px;}
+.cuigengji .transfer-range-presets button:not(:disabled):hover {color:var(--cg-accent);background:var(--cg-wash);}
+.cuigengji .transfer-formats {display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;}
+.cuigengji .transfer-formats button {border-color:var(--cg-line);background:transparent;font-size:12px;padding:8px 14px;min-height:34px;}
+.cuigengji .transfer-formats button[aria-pressed=true] {background:var(--cg-wash);border-color:color-mix(in srgb,var(--cg-accent) 42%,var(--cg-line));color:var(--cg-accent);font-weight:500;}
+.cuigengji .transfer-format-note {margin-top:8px;}
+.cuigengji .transfer-selection-head {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;background:var(--cg-wash);border-bottom:1px solid var(--cg-line);}
+.cuigengji .transfer-shift-hint {margin-left:auto;font-size:11px;color:var(--cg-muted);white-space:nowrap;}
 .cuigengji .transfer-selection-head>input {width:110px;min-width:0;background:var(--cg-paper);font-size:11px;padding:5px 8px;}
 .cuigengji label.transfer-checkbox {display:flex;align-items:center;gap:9px;margin:0;font-size:12px;line-height:1.7;}
 .cuigengji .transfer-checkbox input,.cuigengji .transfer-selection-row input {flex:none;accent-color:var(--cg-accent);width:15px;height:15px;margin:0;}
 .cuigengji .transfer-checkbox small {font-size:11px;color:var(--cg-muted);}
 .cuigengji .transfer-selection-list {max-height:340px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
-.cuigengji label.transfer-selection-row {display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid var(--cg-line);margin:0;cursor:pointer;transition:background 120ms;}
+.cuigengji label.transfer-selection-row {display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--cg-line);margin:0;cursor:pointer;transition:background 120ms;}
+.cuigengji .transfer-row-index {flex:none;min-width:22px;font-size:11px;color:var(--cg-muted);text-align:right;font-variant-numeric:tabular-nums;user-select:none;}
 .cuigengji .transfer-selection-row:first-child {border-top:0;}
 .cuigengji .transfer-selection-row:hover {background:var(--cg-wash);}
 .cuigengji .transfer-selection-row>span {min-width:0;overflow-wrap:anywhere;}
@@ -92,6 +106,9 @@ export const transferStyles = `
  .cuigengji .transfer-upload .management-file-picker {grid-column:2;}
  .cuigengji .transfer-kinds {gap:6px;}
  .cuigengji .transfer-kinds button {padding:7px 12px;}
+ .cuigengji .transfer-formats {gap:6px;}
+ .cuigengji .transfer-formats button {padding:7px 11px;}
+ .cuigengji .transfer-shift-hint {display:none;}
  .cuigengji .transfer-filter-pair {grid-template-columns:minmax(0,1fr);gap:0;}
  .cuigengji .transfer-footer {gap:12px;padding:12px 20px;}
  .cuigengji .transfer-footer>button {padding:9px 16px;}

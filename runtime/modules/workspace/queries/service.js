@@ -1,6 +1,7 @@
 import { parseQuery, queryAllowed } from "./catalog.js";
 import { queryFail } from "./common.js";
-import { memoryRead } from "../creative-memory/document.js";
+import { annotationAction } from "../annotations/actions.js";
+import { memoryRead, resolveEffectiveCreativeMemory } from "../creative-memory/document.js";
 import { workspaceQuery } from "../novels/query.js";
 import { manuscriptQuery } from "../chapters/query.js";
 import { settingsQuery } from "../settings/query.js";
@@ -20,14 +21,18 @@ class QueryService {
     const batch = action === "context.readMany" ? parseReadItems(args.items) : void 0;
     if (batch) authorizeReadItems(batch, modules);
     if (action === "guidance.read" && !args.novelId) return readerGuidance(args.section || "core", modules, void 0, scope.writableModules);
-    return this.#readSnapshot(capability.loadAction || "preset.get", args, async (state) => {
+    return this.#readSnapshot(action === "guidance.read" ? "creativeMemory.read" : capability.loadAction || "preset.get", args, async (state) => {
       const novel = args.novelId && Object.hasOwn(state.novels, args.novelId) ? state.novels[args.novelId] : void 0;
       if (args.novelId && (!novel || novel.archived)) queryFail("NOT_FOUND", "\u4F5C\u54C1\u4E0D\u5B58\u5728\u6216\u5DF2\u5728\u56DE\u6536\u7AD9");
       if (batch) return readBatch(novel, batch);
       if (action === "preset.read") return { novelId: novel.id, ...await readerPreset(novel, reader) };
-      if (action === "guidance.read") return readerGuidance(args.section || "core", modules, ["preset", "all"].includes(args.section) ? await readerPreset(novel, reader) : void 0, scope.writableModules);
+      if (action === "guidance.read") {
+        const guide = readerGuidance(args.section || "core", modules, ["preset", "all"].includes(args.section) ? await readerPreset(novel, reader) : void 0, scope.writableModules);
+        return ["creativeMemory", "all"].includes(args.section) ? { ...guide, novelId: novel.id, effectiveMemory: resolveEffectiveCreativeMemory(novel) } : guide;
+      }
       if (action === "creativeMemory.read") return memoryRead(novel, args);
-      if (action.startsWith("novel.")) return workspaceQuery(state, novel, action, { ...args, includeCreativeMemory: modules.includes("guidance") }, scope.novelIds);
+      if (action.startsWith("novel.")) return workspaceQuery(state, novel, action, { ...args, includeCreativeMemory: modules.includes("guidance"), includeEffective: modules.includes("guidance") }, scope.novelIds);
+      if (capability.module === "annotations") return annotationAction(novel, action, args, {});
       if (capability.module === "manuscript") return manuscriptQuery(novel, action, args);
       if (capability.module === "settings") return settingsQuery(novel, action, args);
       if (capability.module === "planning") {

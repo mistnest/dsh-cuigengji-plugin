@@ -1,3 +1,4 @@
+import {validateCollection} from '../creative-memory/document.ts';
 import type { Novel } from '../novels/records.ts';
 import type { Row, Workspace } from '../operations/record-reader.ts';
 import { isDeepStrictEqual } from 'node:util';
@@ -13,6 +14,7 @@ import {
   withoutSharedCache,
 } from './legacy/legacy.ts';
 import { normalizeActivity } from '../activity/activity.ts';
+import {validNotes} from '../annotations/model.ts';
 import { validateCardImages } from '../cards/images.ts';
 import { clone, fail, hash, own, text } from '../operations/records.ts';
 import { memoryFields, memoryVersion, nodePosition, settingKinds } from '../settings/records.ts';
@@ -107,6 +109,10 @@ export function importNovel(state: Pick<Workspace, 'novels'>, a: Row) {
       (n.creativeMemoryRevision ?? -1) < 0)
   )
     fail('INVALID_BACKUP', '创作记忆版本无效');
+  if(own(n,'memoryCollection')){
+    validateCollection(n.memoryCollection!);
+    if(typeof n.creativeMemory!=='string'||n.memoryCollection!.revision!==n.creativeMemoryRevision)fail('INVALID_BACKUP','创作记忆版本不一致');
+  }
   validateDirectoryOrder(n.directoryOrder);
   validateMemoryGroups(n);
   if (n.planning) validatePlanning(n.planning, n);
@@ -119,6 +125,9 @@ export function importNovel(state: Pick<Workspace, 'novels'>, a: Row) {
   validateProgress(n);
   if (n.variables) validateVariables(n.variables);
   validateCardImages(n);
+  if(n.annotations!==undefined&&(!n.annotations||typeof n.annotations!=='object'||Array.isArray(n.annotations)||
+    Object.entries(n.annotations).some(([id,notes])=>!own(n.chapters,id)||!validNotes(notes,n.chapters[id].content))))
+    fail('INVALID_BACKUP','章节批注无效或与原文不符');
   if (own(state.novels, n.id)) {
     const comparable = (value: Row) => {
       const copy = clone(withoutSharedCache(value));

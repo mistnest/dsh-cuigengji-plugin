@@ -1,3 +1,4 @@
+import { splitAnnotations } from "./annotation-records.js";
 import { sectionFiles, creativeMemoryFile } from "./section-files.js";
 import { fileId, pageKey, managedFileKey, shortFileId, uniqueFileName, validManagedFileName } from "./file-names.js";
 import { fileId as fileId2, pageKey as pageKey2, managedFileKey as managedFileKey2, shortFileId as shortFileId2, readableFileName, validManagedFileName as validManagedFileName2 } from "./file-names.js";
@@ -14,7 +15,7 @@ const bookPath = (id, directories) => {
   return "novels/" + directories[id];
 };
 const legacyBookPath = (id) => "novels/" + fileId(id);
-const sections = ["chapters", "nodes", "edges", "memoryGroups", "planning", "preset", "plan", "tavernSources", "collaboration", "collaborationProgress", "variables", "cardImages", "creativeMemory"];
+const sections = ["chapters", "nodes", "edges", "memoryGroups", "planning", "preset", "plan", "tavernSources", "collaboration", "collaborationProgress", "variables", "cardImages", "creativeMemory", "memoryCollection", "annotations"];
 const libraryRow = (novel) => ({
   ...Object.fromEntries(["id", "title", "description", "revision", "archived", "archivedAt", "createdAt", "updatedAt"].filter((key) => own(novel, key)).map((key) => [key, novel[key]])),
   ...novel.hasCollaboration || collaborationIndex(novel) ? { hasCollaboration: true } : {},
@@ -138,6 +139,7 @@ function splitNovel(id, novel, directories, storageVersion = STORAGE_VERSION, oc
   const readable = storageVersion >= 4;
   put("project.json", projectRecord(novel));
   if (novel.creativeMemory) files.set(base + "/" + creativeMemoryFile, novel.creativeMemory);
+  if (novel.annotations) splitAnnotations(novel.annotations, put);
   if (novel.cardImages) {
     put("images/index.json", Object.fromEntries(Object.entries(novel.cardImages).map(([key, gallery]) => [key, galleryIndex(gallery)])));
     for (const [key, gallery] of Object.entries(novel.cardImages)) put("images/" + fileId(key) + ".json", gallery);

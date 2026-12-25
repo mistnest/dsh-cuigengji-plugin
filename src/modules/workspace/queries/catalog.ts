@@ -14,7 +14,8 @@ export const QUERY_CAPABILITIES: readonly QueryCapability[] = Object.freeze(work
 const byId = new Map(QUERY_CAPABILITIES.map(query => [query.id, query]));
 export const queryCapability = (action: string) => byId.get(action);
 
-export const queryAllowed=(capability:QueryCapability,modules:readonly ReaderModule[])=>capability.id==='context.readMany'
+export const queryAllowed=(capability:QueryCapability,modules:readonly ReaderModule[])=>capability.module==='annotations'
+  ? modules.includes('annotations')&&modules.includes('manuscript') : capability.id==='context.readMany'
   ? Object.values(batchKinds).some(module=>modules.includes(module)) : capability.module==='workspace'||modules.includes(capability.module);
 export function parseQuery(action:string,input:unknown){
   const capability=queryCapability(action);

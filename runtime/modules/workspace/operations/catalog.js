@@ -1,3 +1,4 @@
+import { annotationOperations } from "../annotations/operations.js";
 import { activityOperations } from "../activity/operations.js";
 import { legacyOperations } from "../transfer/legacy-operations.js";
 import { cleanupOperations } from "../cleanup/operations.js";
@@ -15,6 +16,7 @@ import { guidanceOperations } from "../queries/guidance-operations.js";
 const workspaceOperations = Object.freeze([
   ...novelOperations,
   ...manuscriptOperations,
+  ...annotationOperations,
   ...settingOperations,
   ...imageOperations,
   ...planningOperations,

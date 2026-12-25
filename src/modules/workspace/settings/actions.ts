@@ -1,3 +1,4 @@
+import {placeCard} from '../cards/canvas/placement.ts';
 import type { Novel, MemoryNode } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
 import { memoryGroupAction, groupId } from './rules/groups.ts';
@@ -8,17 +9,15 @@ import { memoryChangedFields, patchMemoryContent, validateMemoryMutation } from 
 import { variableAction } from '../variables/index.ts';
 
 import { authorizeDirectoryMove, moveDirectory } from '../cards/directory-move.ts';
-import { settingRows } from './query.ts';
+import {settingRows, withSourceWarnings} from './query.ts';
 import { settingLayout } from './layout.ts';
 import { relationAction } from './relations.ts';
 import { cas, clone, fail, get, own, record, text, touch } from '../operations/records.ts';
 import {
   appendMemoryVersion,
-  checkMemorySources,
   ensureMemoryVersions,
   memoryFields,
   memoryResult,
-  memorySourcesStale,
   memoryVersion,
   nodePosition,
   settingKinds,
@@ -84,7 +83,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
     return result;
   }
   if (action === 'graph.get') {
-    const result = memoryResult(get(n.nodes, a.nodeId, '节点'));
+    const result = withSourceWarnings(n, memoryResult(get(n.nodes, a.nodeId, '节点')));
     if (n.variables?.enabled && (actor.kind === 'agent' || a.resolveVariables === true)) {
       const rendered = variableAction(
         n,
@@ -136,6 +135,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
       'graph.create',
       {
         ...a.value,
+        placementAnchor:source.id,
         novelId: n.id,
         pageId: source.pageId ?? null,
         groupId: a.value?.groupId === undefined ? (source.groupId ?? null) : a.value.groupId,
@@ -161,15 +161,21 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
           : memoryPageId(n, a.pageId);
     if (folder && (n.memoryGroups![folder].pageId ?? null) !== pageId)
       fail('INVALID_INPUT', '设定与文件夹须在同一画布');
+    const fields=memoryFields(a,n,true);
+    let placement=nodePosition(a);
+    if(actor.kind==='agent' && a.position===undefined){
+      const nodes=Object.values(n.nodes).filter(v=>!v.deleted&&(v.pageId??null)===pageId).sort((a,b)=>a.id.localeCompare(b.id));
+      const folders=Object.values(n.memoryGroups??{}).filter(g=>(g.pageId??null)===pageId);
+      placement={position:placeCard('memory',n.cardImages,nodes,folders,undefined,a.placementAnchor??fields.dependsOn[0])};
+    }
     const v = record({
       type: a.type,
       pageId,
       groupId: folder,
-      ...memoryFields(a, n, true),
-      ...nodePosition(a),
+      ...fields,
+      ...placement,
       deleted: false,
     });
-    checkMemorySources(n, v);
     Object.assign(v, { versions: [memoryVersion(v, actor, a.reason || '创建设定')] });
     n.nodes[v.id] = v;
     touch(n);
@@ -222,8 +228,6 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
         v.groupId = null;
       }
       if (v.groupId && (n.memoryGroups![v.groupId].pageId ?? null) !== (v.pageId ?? null)) v.groupId = null;
-      if (v.status === 'active' && memorySourcesStale(n, v)) v.status = 'stale';
-      checkMemorySources(n, v);
     } else {
       if (v.deleted) fail('DELETED', '节点已删除');
       if (a.type !== undefined) {
@@ -250,7 +254,6 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
       }
       if (a.patch !== undefined) fields.content = patchMemoryContent(v.content, a.patch);
       Object.assign(v, fields, nodePosition(a));
-      checkMemorySources(n, v);
     }
     const changedFields = memoryChangedFields(previous, v);
     const changed = milestone || action === 'graph.restore' || changedFields.length > 0 || deletedEdgeIds.length > 0;

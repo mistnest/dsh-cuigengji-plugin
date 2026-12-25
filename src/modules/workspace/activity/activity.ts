@@ -75,6 +75,20 @@ function planningContent(board: Row | undefined): string {
     .map(([id, value]) => [id, Object.fromEntries(Object.entries(value as Row).filter(([field]) => !ignored.has(field)).sort(([a], [b]) => a.localeCompare(b)))])));
 }
 
+
+export async function executeTrackedOperation<T>(
+  state: Row, novelId: string | undefined, action: string, args: Row,
+  actor: Row, execute: () => T | Promise<T>,
+): Promise<T> {
+  if (!tracksActivity(action)) return execute();
+  const novel = novelId && state.novels[novelId];
+  const before = novel ? structuredClone(novel) : null;
+  const prose = tracksProse(action) ? manuscriptProgress(state, novelId).words : undefined;
+  const result = await execute();
+  recordActivity(state, action, {...args, novelId: novelId || args.novelId}, actor, before, result, prose);
+  return result;
+}
+
 /** Prose is the signed change in the adopted manuscript, charged to the day of
  * the successful save. Older days are immutable even when their text changes.
  * Imports/layout are not new writing; other activity counters remain cumulative. */

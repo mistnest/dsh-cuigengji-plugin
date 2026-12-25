@@ -6,7 +6,7 @@ body[data-ds-dark-theme] .cuigengji { color-scheme:dark; }
 .cuigengji:not(dialog) { background:var(--cg-paper); }
 .cuigengji button,.cuigengji summary,.cuigengji select { transition:background 120ms,border-color 120ms,color 120ms; }
 .cuigengji button,.cuigengji input,.cuigengji textarea,.cuigengji select {border-color:var(--cg-line);}
-.cuigengji button:not(:disabled):hover,.cuigengji .menu>summary:hover {background:var(--cg-wash);}
+.cuigengji button:not(:disabled):hover,.cuigengji .menu>summary:not(.primary):hover {background:var(--cg-wash);}
 .cuigengji button.primary:hover {background:var(--cg-accent);}
 .cuigengji .primary {background:var(--cg-accent);color:var(--dsw-alias-label-on-color,#fff);}
 .cuigengji .workbench-header {display:flex;align-items:center;gap:24px;padding:8px 24px;flex-wrap:wrap;}

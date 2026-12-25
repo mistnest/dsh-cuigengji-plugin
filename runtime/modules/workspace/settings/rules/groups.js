@@ -1,3 +1,4 @@
+import { folderSize } from "../../cards/canvas/folders.js";
 import { randomUUID } from "node:crypto";
 import { assertGroupHierarchy, groupTrail } from "../../cards/directory/groups.js";
 import { memoryPageId, validateMemoryPages } from "./pages.js";
@@ -29,6 +30,7 @@ function validateMemoryGroups(novel) {
   for (const group of Object.values(novel.memoryGroups || {})) {
     memoryPageId(novel, group.pageId);
     if (group.parentId && (novel.memoryGroups[group.parentId].pageId ?? null) !== (group.pageId ?? null)) fail("INVALID_BACKUP", "\u6587\u4EF6\u5939\u4E0E\u7236\u6587\u4EF6\u5939\u987B\u5728\u540C\u4E00\u753B\u5E03");
+    folderSize(group, "INVALID_BACKUP");
     if (group.position != null && (!isRecord(group.position) || !Number.isFinite(group.position.x) || !Number.isFinite(group.position.y))) fail("INVALID_BACKUP", "\u6587\u4EF6\u5939\u4F4D\u7F6E\u65E0\u6548");
   }
   for (const member of Object.values(novel.nodes)) {
@@ -75,7 +77,7 @@ function memoryGroupAction(novel, action, args) {
       check(node, m.expectedRevision);
       return node;
     });
-    const group2 = { id: randomUUID(), revision: 1, name: text(args.name), summary: text(args.summary ?? "", true), parentId, pageId, ...position ? { position } : {}, createdAt: timestamp, updatedAt: timestamp };
+    const group2 = { ...folderSize(args), id: randomUUID(), revision: 1, name: text(args.name), summary: text(args.summary ?? "", true), parentId, pageId, ...position ? { position } : {}, createdAt: timestamp, updatedAt: timestamp };
     for (const node of selected) {
       node.groupId = group2.id;
       touch(node);
@@ -96,7 +98,7 @@ function memoryGroupAction(novel, action, args) {
     const parentId = args.parentId === void 0 ? group.parentId ?? null : groupId(novel, args.parentId);
     if (parentId && (groups[parentId].pageId ?? null) !== (group.pageId ?? null)) fail("INVALID_INPUT", "\u6587\u4EF6\u5939\u53EA\u80FD\u79FB\u52A8\u5230\u540C\u4E00\u753B\u5E03\u7684\u76EE\u5F55");
     assertGroupHierarchy(Object.values(groups).map((g) => g.id === group.id ? { ...g, parentId } : g), "INVALID_INPUT");
-    Object.assign(group, { name, summary, parentId, ...position === void 0 ? {} : { position } });
+    Object.assign(group, { ...folderSize(args), name, summary, parentId, ...position === void 0 ? {} : { position } });
     touch(group);
     touch(novel);
     return group;

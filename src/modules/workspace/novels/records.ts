@@ -99,6 +99,7 @@ export interface PresetData {
   [key: string]: unknown;
 }
 export interface Novel extends Entity {
+  annotations?: Record<string, import('../annotations/model.ts').ChapterNotes>;
   cardImages?: import('../cards/image-types.ts').CardImages;
   directoryOrder?: Record<string, string[]>;
   title: string;
@@ -113,6 +114,7 @@ export interface Novel extends Entity {
   memoryPages?: Record<string, MemoryPage>;
   memoryPageFolders?: Record<string, string>;
   memoryFolderWorkspace?: boolean;
+  memoryCollection?: import('../creative-memory/model.ts').MemoryCollection;
   creativeMemory?: string;
   creativeMemoryRevision?: number;
   planning?: Board;

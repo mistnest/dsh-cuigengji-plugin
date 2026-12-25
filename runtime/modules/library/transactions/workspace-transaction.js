@@ -21,11 +21,11 @@ async function runWorkspaceTransaction(store, operation, finish, replay) {
     const target = await operation.prepare(state);
     const before = JSON.stringify(state);
     const activityBefore = JSON.stringify(state.activity || {});
-    const { result, novelId } = await operation.apply(state, target);
+    const { result, novelId, attachments = /* @__PURE__ */ new Map() } = await operation.apply(state, target);
     if (key) {
       state.requests[key] = { signature, result: structuredClone(result), timestamp: (/* @__PURE__ */ new Date()).toISOString(), ...novelId ? { novelId } : {} };
     }
-    const attachments = await finish?.(result, state);
+    for (const [path, content] of await finish?.(result, state) ?? []) attachments.set(path, content);
     if (attachments?.size || JSON.stringify(state) !== before || JSON.stringify(state.activity || {}) !== activityBefore || store.hasGeneratedSettingHistory(state)) {
       await store.save(state, attachments);
       store.clearGeneratedSettingHistory(state);

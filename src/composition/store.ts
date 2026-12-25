@@ -1,5 +1,4 @@
 import {publish} from '../platform/files/storage-head.ts';
-import {readTraces} from '../modules/library/records/read-traces.ts';
 import {historyPolicyPath, readHistoryPolicy} from '../modules/library/records/history-policy.ts';
 import {historyPolicy} from '../modules/workspace/cleanup/policy.ts';
 import {exists} from '../modules/library/upgrade/backup.ts';
@@ -18,7 +17,8 @@ import { validateWorkspaceOperation,workspaceCommand } from '../modules/workspac
 import { fail } from '../modules/workspace/operations/records.ts';
 import { readSessionPreset } from '../modules/workspace/presets/session.ts';
 import { bindingAction } from '../modules/workspace/novels/session/actions.ts';
-import { presetAction } from '../modules/workspace/presets/actions.ts';
+import {resolveEffectiveCreativeMemory} from '../modules/workspace/creative-memory/document.ts';
+import {variableAction} from '../modules/workspace/variables/index.ts';
 
 export { StoreError } from '../modules/workspace/operations/records.ts';
 
@@ -88,7 +88,7 @@ export class Store extends ProjectStore {
     sessionId: string,
     onBinding?: (binding: Row | null) => void,
   ): Promise<{ binding: Row | null; guidanceEnabled: boolean; preset: Row | null }> {
-    const state = await this.captureIfAbsent(changes => this.promptState(sessionId, changes));
+    const state = await this.withPublishedView(()=>this.promptState(sessionId),true);
     onBinding?.(state.binding);
     return state;
   }
@@ -105,23 +105,31 @@ export class Store extends ProjectStore {
     });
   }
 
-  private async promptState(sessionId: string, changes?:FileChanges,requireReady=false) {
-    const actor = {kind:'agent',sessionId};
-    const narrow = await this.readNarrowSessionState(sessionId,true,async ({library,bindings,novel,loadSnapshot})=>{
-      const state = {...library.metadata,schemaVersion:1,novels:library.novels,bindings,requests:{}} as Workspace;
-      const binding = bindingAction(state,'binding.get',{},actor) as Row|null;
-      const guidanceEnabled = (bindingAction(state,'guidance.get',{},actor) as {enabled:boolean}).enabled;
-      const preset = guidanceEnabled && binding && novel ? await presetAction(novel,'preset.read',{},actor,binding,
-        (book,args,reader,chapter)=>readSessionPreset(book,args,reader,chapter,{loadSnapshot:loadSnapshot!,
-          saveSnapshot:async(path,value)=>{if(!changes) throw needsCapture;changes.set(path,JSON.stringify(value));}})) as Row : null;
-      return {binding,guidanceEnabled,preset};
-    });
+  // Store instances belong to one library. Never share compiled text across library switches.
+  private readonly compiled=new Map<string,string>();
+  private async promptState(sessionId:string,requireReady=false) {
+    const actor={kind:'agent',sessionId};
+    const resolve=(state:Workspace,book?:Row)=>{
+      const binding=bindingAction(state,'binding.get',{},actor) as Row|null;
+      const guidanceEnabled=(bindingAction(state,'guidance.get',{},actor) as {enabled:boolean}).enabled;
+      const novel=book??(binding&&state.novels[binding.novelId]);
+      if(!binding||!guidanceEnabled||!novel)return {binding,guidanceEnabled,preset:null};
+      const memory=resolveEffectiveCreativeMemory(novel,value=>novel.variables?.enabled?
+        variableAction(novel,'variables.render',{text:value,...(binding.chapterId?{chapterId:binding.chapterId,position:'start'}:{})},actor).content:value);
+      const key=JSON.stringify([this.publishedEpoch??this.root,novel.id,memory.effectiveHash,'shared-canvas-v20']);
+      const cached=this.compiled.get(key);
+      const content=cached??(memory.text?'作者的写作要求：\n'+memory.text:'');
+      if(cached===undefined){
+        if(this.compiled.size>=64)this.compiled.delete(this.compiled.keys().next().value!);
+        this.compiled.set(key,content);
+      }
+      return {binding,guidanceEnabled,preset:{...memory,enabled:!!content,content:memory.text,compiled:content}};
+    };
+    const narrow=await this.readNarrowSessionState(sessionId,true,({library,bindings,novel})=>
+      resolve({...library.metadata,schemaVersion:1,novels:library.novels,bindings,requests:{}} as Workspace,novel));
     if(narrow.hit)return narrow.value;
     if(requireReady)fail('UPGRADE_REQUIRED','作品库尚未就绪，请先完成维护检查');
-    const state=await this.readStoredWorkspace();
-    const binding=bindingAction(state,'binding.get',{},actor) as Row|null;
-    const guidanceEnabled=(bindingAction(state,'guidance.get',{},actor) as {enabled:boolean}).enabled;
-    return {binding,guidanceEnabled,preset:binding && guidanceEnabled ? await this.execute(state,'preset.read',{},actor,changes) as Row : null};
+    return resolve(await this.readStoredWorkspace());
   }
 
   async dispatch(action:string,args:Row={},actor:Row={},beforeExecute?:(state:Workspace)=>void) {
@@ -136,24 +144,6 @@ export class Store extends ProjectStore {
     if(!isReadAction(action))fail('INVALID_INPUT','查询只接受读取操作');
     // Validate the common actor and argument contract before opening records.
     validateWorkspaceOperation(action,args,actor);
-    if (action === 'context.readTrace') {
-      const limit = args.limit ?? 20;
-      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) fail('INVALID_INPUT', '轮次数量必须在 1 到 20 之间');
-      const binding = args.novelId ? null : await this.readSessionBinding(actor.sessionId);
-      const novelId = args.novelId || binding?.novelId;
-      if (!novelId) return {rounds: [], activeSettings: 0};
-      const [rounds, settings] = await Promise.all([
-        readTraces(this.root).read(novelId, limit),
-        this.dispatchQuery('graph.list', {novelId}, actor) as Promise<Row[]>,
-      ]);
-      const active = settings.filter(node => node.status === 'active' && !node.deleted)
-        .map(({id, name}) => ({id, name}));
-      return {activeSettings: active.length, rounds: rounds.map(round => {
-        const read = new Set(round.items.filter(item => item.kind === 'setting').map(item => item.entityId));
-        const unreadSettings = active.filter(node => !read.has(node.id));
-        return {...round, settingsRead: active.length - unreadSettings.length, unreadSettings};
-      })};
-    }
     if(action==='activity.today'||action==='activity.stats'){
       const state=await this.readActivity(action,args);
       if(state){guard?.(state);return this.execute(state,action,args,actor);}
@@ -178,7 +168,7 @@ export class Store extends ProjectStore {
       };
       if(args.view==='library')return Promise.all([query('novel.list',{includeArchived:true}),query('binding.get'),query('guidance.get')]);
       if(args.view==='references')return Promise.all([query('chapter.list'),query('graph.list')]);
-      if(args.view==='chapters')return Promise.all([query('chapter.list',{includeDeleted:true}),query('volume.list')]);
+      if(args.view==='chapters')return Promise.all([query('chapter.list',{includeDeleted:true,includeAnnotationCounts:true}),query('volume.list')]);
       if(args.view==='settings')return Promise.all([query('graph.list'),query('edge.list'),query('graph.groups')]);
       if(args.view==='planning'){
         const pageId=args.pageId||null;
@@ -196,14 +186,13 @@ export class Store extends ProjectStore {
     if(run.root!==this.root)fail('LIBRARY_CHANGED','准入期间作品库已切换');
     return this.withLock(async()=>{
       if(await exists(this.transaction.journal))await this.transaction.recover();
-      const changes:FileChanges=new Map();
-      const state=await this.promptState(run.sessionId,changes,true);
+      if(!run.libraryEpoch)await this.rememberLocation();
+      const state=await this.withPublishedView(()=>this.promptState(run.sessionId,true),true);
       if(target){
         const index=await this.readNarrowSessionState(run.sessionId,false,({library})=>library.novels[target]);
         if(!index.hit || !index.value || index.value.archived)fail('NOVEL_RECYCLED','目标作品已不存在或已回收');
       }
       if(state.binding?.novelId && !run.targetBooks.includes(state.binding.novelId))run.targetBooks.push(state.binding.novelId);
-      if(changes.size)await this.transaction.commit(changes);
       await stageRun(run,target);
       if(target && !run.targetBooks.includes(target))run.targetBooks.push(target);
       return state;
@@ -237,12 +226,6 @@ export class Store extends ProjectStore {
       if(run && action==='novel.create')await stageRun(run,(result as Row).id);
       if(run && action==='novel.focus'){
         await stageRun(run,args.novelId);
-        if(state.guidance?.[sessionHash(actor.sessionId)]!==false){
-          const records=await this.openRecords(true,false);
-          records.state.bindings=state.bindings;
-          const book=await loadActionRecords(records,'preset.read',{novelId:args.novelId},actor);
-          await this.execute(book,'preset.read',{novelId:args.novelId},actor,attachments);
-        }
       }
       return attachments;
     },run && action==='novel.create'?async result=>{
@@ -260,7 +243,7 @@ export class Store extends ProjectStore {
         }),
       validateProject: (novel: Row) => this.validateProject(novel),
     };
-    if (!isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action))
+    if (action==='context.commitBatch'||(!isReadAction(action) && /^(chapter|volume|graph|planning)\./.test(action)))
       return readHistoryPolicy(this.root).then(policy => executeOperation(state, action, args, actor, dependencies, policy));
     return executeOperation(state, action, args, actor, dependencies);
   }

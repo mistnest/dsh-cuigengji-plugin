@@ -14,7 +14,7 @@ export function ProseDisplay() {
     <label>行距<select aria-label="当前正文行距" value={p.leading} onChange={event=>update({leading:Number(event.target.value)})}><option value={1.7}>紧凑</option><option value={1.95}>适中</option><option value={2.2}>宽松</option></select></label>
   </div></details>;
 }
-export function AboutDialog({close}: {close: () => void}) {
+export function AboutDialog({close,update,onUpdates}: {close: () => void;update?:string;onUpdates?:()=>void}) {
   const [copyStatus, setCopyStatus] = useState('');
   const groupNumber = useRef<HTMLElement>(null);
   const copyGroup = async () => {
@@ -34,7 +34,7 @@ export function AboutDialog({close}: {close: () => void}) {
   return <Modal title="关于催更姬" close={close} className="about-modal">
     <section className="about-overview">
       <div>
-        <div className="about-identity"><h2>催更姬</h2><span className="about-version">v{manifest.version}</span></div>
+        <div className="about-identity"><h2>催更姬</h2><span className="about-version">v{manifest.version}</span>{onUpdates&&<button className="about-update" onClick={onUpdates}>{update?'有新版本 v'+update+' · 前往更新':'检查更新'}</button>}</div>
         <p className="about-tagline">让大肥鱼成为你的小说写作助手。</p>
       </div>
       <img className="about-sticker" src={aboutSticker} width={384} height={384} alt="好耶！紫发少女的欢呼贴纸"/>

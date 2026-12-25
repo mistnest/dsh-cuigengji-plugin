@@ -1,3 +1,4 @@
+import {folderSize} from '../../cards/canvas/folders.ts';
 import type { Board, PlanningNovel } from '../types.ts';
 import {assertGroupHierarchy} from '../../cards/directory/groups.ts';
 import {scopePlanningFolders} from './workspaces.ts';
@@ -44,6 +45,7 @@ export function validatePlanning(board:Board,novel:PlanningNovel):void {
   for(const d of Object.values(decorations).filter(d=>!d.deleted))if(d.groupId&&(!board.groups[d.groupId]||board.groups[d.groupId].deleted||(board.groups[d.groupId].pageId??null)!==(d.pageId??null)))fail('INVALID_PLANNING','批注与文件夹须在同一画布');
   for(const group of Object.values(board.groups).filter(g=>!g.deleted)){
     if(!validPage(group.pageId)||(group.parentId&&(board.groups[group.parentId]?.pageId??null)!==(group.pageId??null)))fail('INVALID_PLANNING','文件夹与父文件夹须在同一画布');
+    folderSize(group,'INVALID_PLANNING');
     if(group.position!=null&&(!record(group.position)||!Number.isFinite(group.position.x)||!Number.isFinite(group.position.y)))fail('INVALID_PLANNING','文件夹位置无效');
   }
   if([...Object.values(board.nodes),...Object.values(board.edges)].some(v=>!record(v)))fail('INVALID_PLANNING','规划对象无效');
@@ -60,7 +62,6 @@ export function validatePlanning(board:Board,novel:PlanningNovel):void {
     if(!n.deleted&&n.parentId&&(n.pageId??null)!==(board.nodes[n.parentId].pageId??null))fail('INVALID_PLANNING','父子规划须在同一页面');
     for(const ref of n.chapterRefs)if(!record(ref)||!own(novel.chapters,ref.chapterId)||!novel.chapters[ref.chapterId]?.versions.some(v=>v.revision===ref.revision))fail('INVALID_PLANNING','关联的正文版本不存在');
     for(const id of n.memoryRefs)if(!own(novel.nodes,id))fail('INVALID_PLANNING','关联设定不存在');
-    if(!n.deleted&&n.status==='written'&&!n.chapterRefs.length)fail('INVALID_PLANNING','已写入正文的规划至少需要一个正文版本关联');
   }
   const duplicates=new Set();
   for(const [id,e] of Object.entries(board.edges)){

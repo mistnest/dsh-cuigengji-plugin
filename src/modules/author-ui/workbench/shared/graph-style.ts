@@ -5,7 +5,16 @@ export const graphStyles = `
 
 .cuigengji .planning-canvas-scroll {container-type:inline-size;}
 .cuigengji .canvas-folder {position:absolute;border:1px solid color-mix(in srgb,var(--cg-accent) 23%,var(--cg-line));border-radius:14px;background:color-mix(in srgb,var(--cg-accent) 3%,var(--cg-paper));pointer-events:none;z-index:0;}
-.cuigengji .canvas-folder.selected {border-color:var(--cg-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--cg-accent) 9%,transparent);}
+.cuigengji [data-folder-resize] {position:absolute;pointer-events:auto;touch-action:none;z-index:2;user-select:none;}
+.cuigengji :is([data-folder-resize=n],[data-folder-resize=s]) {left:8px;right:8px;height:8px;cursor:ns-resize;}
+.cuigengji :is([data-folder-resize=e],[data-folder-resize=w]) {top:8px;bottom:8px;width:8px;cursor:ew-resize;}
+.cuigengji [data-folder-resize^=n] {top:-4px;}
+.cuigengji [data-folder-resize^=s] {bottom:-4px;}
+.cuigengji [data-folder-resize$=w] {left:-4px;}
+.cuigengji [data-folder-resize$=e] {right:-4px;}
+.cuigengji :is([data-folder-resize=nw],[data-folder-resize=se]) {width:14px;height:14px;cursor:nwse-resize;}
+.cuigengji :is([data-folder-resize=ne],[data-folder-resize=sw]) {width:14px;height:14px;cursor:nesw-resize;}
+.cuigengji .canvas-folder:has([data-folder-resize]:hover),.cuigengji .canvas-folder[data-resizing=true],.cuigengji .canvas-folder.selected {border-color:var(--cg-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--cg-accent) 9%,transparent);}
 .cuigengji .canvas-folder>header {display:flex;align-items:center;gap:8px;padding:10px 14px;min-height:44px;pointer-events:auto;cursor:grab;touch-action:none;}
 .cuigengji .canvas-folder>header>svg {width:17px;height:17px;flex:none;color:var(--cg-accent);}
 .cuigengji .canvas-folder-name {font-size:13px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -74,8 +83,9 @@ export const graphStyles = `
 .cuigengji .relation-canvas .graph-port.anchor-right {top:calc(50% - 16px);right:-17px;}
 .cuigengji .relation-canvas .graph-port.anchor-top {top:-17px;left:calc(50% - 16px);}
 .cuigengji .relation-canvas .graph-port.anchor-bottom {top:auto;bottom:-17px;left:calc(50% - 16px);}
-.cuigengji .relation-canvas .graph-port:not([data-connected=true]):not(.port-valid):not(.port-source) {opacity:0;}
-.cuigengji .relation-canvas .planning-card:hover .graph-port,.cuigengji .relation-canvas .planning-card:focus-within .graph-port {opacity:1;}
+.cuigengji .relation-canvas .graph-port:where(:not([data-connected=true]):not(.port-valid):not(.port-source)) {opacity:0;}
+.cuigengji .planning-canvas .planning-card.card-wire-target {border-color:var(--cg-accent);box-shadow:0 0 0 3px var(--cg-wash);opacity:1;}
+.cuigengji .relation-canvas .planning-card.selected .graph-port,.cuigengji .relation-canvas .planning-card:hover .graph-port,.cuigengji .relation-canvas .planning-card:focus-within .graph-port {opacity:1;}
 .cuigengji .graph-port::after {content:'';position:absolute;inset:12px;border:1.5px solid var(--cg-edge);background:var(--cg-paper);border-radius:50%;transition:background 130ms,border-color 130ms,box-shadow 130ms;}
 .cuigengji .graph-port:hover::after,.cuigengji .graph-port:focus-visible::after,.cuigengji .graph-port.port-source::after,.cuigengji .graph-port.port-target::after {border-color:var(--cg-accent);background:var(--cg-accent);box-shadow:0 0 0 4px var(--cg-wash);}
 .cuigengji .graph-port.port-valid::after {border-color:var(--cg-accent);box-shadow:0 0 0 4px var(--cg-wash);}
@@ -95,7 +105,7 @@ export const graphStyles = `
 .cuigengji .graph-view-controls {position:absolute;right:16px;bottom:16px;display:flex;align-items:center;padding:4px;border:1px solid var(--cg-line);border-radius:10px;background:var(--cg-paper);z-index:12;box-shadow:0 3px 10px color-mix(in srgb,var(--cg-ink) 5%,transparent);transition:right 160ms ease;}
 .cuigengji .graph-view-controls>button,.cuigengji .graph-view-controls summary {border:0;background:transparent;padding:5px 8px;min-height:28px;font-size:12px;color:var(--cg-muted);}
 .cuigengji .graph-view-controls .menu {margin-left:0;}
-.cuigengji .graph-view-menu .menu-panel {top:auto;bottom:calc(100% + 8px);}
+.cuigengji .graph-view-menu .menu-panel {top:auto;bottom:calc(100% + 6px);}
 .cuigengji .graph-help {position:absolute;left:16px;bottom:16px;z-index:12;font-size:12px;}
 .cuigengji .graph-help>summary {list-style:none;padding:6px 10px;border:1px solid var(--cg-line);border-radius:7px;background:var(--cg-paper);color:var(--cg-muted);cursor:pointer;}
 .cuigengji .graph-help>div {position:absolute;left:0;bottom:calc(100% + 8px);background:var(--cg-paper);border:1px solid var(--cg-line);border-radius:10px;padding:10px 14px;width:280px;max-width:calc(100cqw - 40px);box-shadow:0 4px 16px color-mix(in srgb,var(--cg-ink) 8%,transparent);}
@@ -129,7 +139,7 @@ export const graphStyles = `
 .cuigengji .scene-card .planning-state i {width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.65;}
 .cuigengji .scene-card .state-written {color:var(--cg-accent);}
 .cuigengji .scene-card-footer small {font-size:10px;color:var(--cg-muted);white-space:nowrap;}
-.cuigengji .scene-card.is-dropped {opacity:.65;}
+.cuigengji .scene-card.is-dropped {opacity:.56;}
 /* Color identifies the object; zoom never changes its composition. */
 .cuigengji .planning-card {--graph-card-tone:var(--cg-muted);}
 .cuigengji .setting-card.kind-character {--graph-card-tone:#8981c8;}
@@ -165,4 +175,43 @@ export const graphStyles = `
 .cuigengji .canvas-folder header {min-width:0;}
 .cuigengji .canvas-folder header>button {flex-shrink:0;}
 .cuigengji .canvas-folder>.graph-port {position:absolute;pointer-events:auto;}
+
+.cuigengji .planning-card.story-card {grid-template-columns:minmax(0,1fr) auto;grid-template-rows:24px minmax(0,1fr) 26px;column-gap:8px;row-gap:8px;}
+.cuigengji .story-card .planning-title {grid-row:1;grid-column:1/-1;font-size:16px;font-weight:600;}
+.cuigengji .setting-card .planning-title {grid-column:1;}
+.cuigengji .story-card .graph-card-kind {grid-row:1;grid-column:2;align-self:center;font-size:11px;color:color-mix(in srgb,var(--graph-card-tone) 60%,var(--cg-muted));}
+.cuigengji .story-card p {grid-column:1/-1;-webkit-line-clamp:3;font-size:13px;line-height:1.65;max-height:4.95em;}
+.cuigengji .setting-card:has(.setting-alias){grid-template-rows:24px 17px minmax(0,1fr) 19px;row-gap:7px;}
+.cuigengji .setting-card:has(.setting-alias) p {-webkit-line-clamp:2;}
+.cuigengji .setting-alias {grid-column:1/-1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--cg-muted);font-size:11px;}
+.cuigengji .story-card-footer {grid-column:1/-1;overflow:visible;padding:0;}
+.cuigengji .story-card-footer button.planning-state {min-height:24px;padding:2px 9px;background:var(--cg-paper);border:1px solid var(--cg-line);border-radius:14px;font-size:12px;color:var(--cg-muted);cursor:pointer;}
+.cuigengji .story-card-footer button.planning-state:hover,.cuigengji .story-card-footer button.state-written {background:color-mix(in srgb,var(--cg-ok) 12%,var(--cg-paper));color:var(--cg-ok);border-color:transparent;}
+.cuigengji .story-card.state-retired {opacity:.56;}
+.cuigengji .setting-state {color:var(--cg-muted);font-size:11px;}
+.cuigengji .state-unconfirmed .setting-state {color:color-mix(in srgb,#c97b28 78%,var(--cg-ink));}
+.cuigengji .canvas-filters,.cuigengji .setting-state-options,.cuigengji .edge-popover {display:flex;align-items:center;gap:2px;border-radius:9px;padding:3px;background:var(--cg-paper);pointer-events:auto;width:fit-content;}
+.cuigengji .setting-state-options {margin-bottom:12px;background:var(--cg-card);border:1px solid var(--cg-line);flex-wrap:wrap;}
+.cuigengji .canvas-filters button,.cuigengji .edge-popover button,.cuigengji .setting-state-options button {border:none;background:transparent;font-size:12px;font-weight:500;min-height:26px;padding:4px 9px;color:var(--cg-muted);white-space:nowrap;border-radius:6px;}
+.cuigengji .canvas-filters button[aria-pressed=true],.cuigengji .edge-popover button[aria-pressed=true],.cuigengji .setting-state-options button[aria-pressed=true] {background:var(--cg-wash);color:var(--cg-accent);}
+.cuigengji .canvas-filters label {display:flex;flex-direction:row;align-items:center;gap:5px;padding:0 7px;border-left:1px solid var(--cg-line);cursor:pointer;white-space:nowrap;font-size:11px;}
+.cuigengji .canvas-filters input {width:13px;height:13px;min-height:0;padding:0;margin:0;accent-color:var(--cg-accent);}
+.cuigengji .edge-popover {position:absolute;z-index:15;transform:translate(-50%,-100%);border:1px solid var(--cg-line);box-shadow:0 4px 16px #18284718;max-width:calc(100% - 12px);}
+.cuigengji .edge-popover button.danger {border-left:1px solid var(--cg-line);color:var(--cg-danger);}
+.cuigengji .relation-name {box-sizing:border-box;box-shadow:0 4px 14px #1828471a;}
+.cuigengji .relation-name input {box-sizing:border-box;width:146px;min-width:0;padding:6px 8px;border:0;background:transparent;outline:0;font-size:12px;}
+.cuigengji .relation-name button {flex:0 0 auto;padding:4px 8px;color:var(--cg-accent);}
+.cuigengji .planning-lines .graph-edge[data-link-type=next] .graph-line {stroke:var(--cg-accent);stroke-width:1.7px;}
+.cuigengji .planning-lines .graph-edge[data-link-type=requires] .graph-line {stroke:var(--cg-muted);stroke-dasharray:6 4;}
+.cuigengji .planning-lines .graph-edge[data-link-type=alternative] .graph-line {stroke:#c97b28;stroke-dasharray:2 4;stroke-linecap:round;}
+.cuigengji .flow-label {pointer-events:none;}
+.cuigengji .flow-label rect {fill:var(--cg-canvas);}
+.cuigengji .flow-label text {font-size:11px;fill:var(--cg-muted);}
+.cuigengji [data-link-type=alternative] .flow-label text {fill:#c97b28;}
+.cuigengji [data-link-type=next] .flow-label text {fill:var(--cg-accent);}
+.cuigengji .folder-subtitle {display:block;font-size:11px;font-weight:400;line-height:18px;text-overflow:ellipsis;overflow:hidden;color:var(--cg-muted);}
+.cuigengji .canvas-folder[data-drop-target=true],.cuigengji .canvas-folder[data-drop-out=true] {border:2px dashed #558bef;background:color-mix(in srgb,#558bef 9%,var(--cg-paper));}
+.cuigengji .canvas-folder[data-drop-out=true] {border-color:var(--cg-muted);background:var(--cg-card);}
+.cuigengji .folder-hint {position:absolute;top:-30px;left:8px;padding:4px 10px;border-radius:7px;font-size:12px;background:var(--cg-wash);color:var(--cg-accent);}
+@container(max-width:540px){.cuigengji .graph-view-context:has(.canvas-filters)>div:first-child{display:none}.cuigengji .canvas-filters button{padding-inline:6px}}
 `;

@@ -1,4 +1,5 @@
 import type {BookReads, Row} from '../operations/record-reader.ts';
+import {inSearchScope} from './metadata.ts';
 
 export function needsChapterIndex(action: string) {
   if (action.startsWith('preset.')) return action === 'preset.read';
@@ -7,12 +8,12 @@ export function needsChapterIndex(action: string) {
 }
 
 export async function loadManuscriptRecords(novel: Row, action: string, args: Row, read: Pick<BookReads, 'chapter'>) {
-  if (['chapter.get', 'chapter.update', 'chapter.delete', 'chapter.restore', 'chapter.history', 'chapter.version.pin'].includes(action)) {
+  if (['chapter.get', 'chapter.update', 'chapter.delete', 'chapter.restore', 'chapter.history', 'chapter.diff', 'chapter.version.pin'].includes(action)) {
     await read.chapter(args.chapterId, action !== 'chapter.get');
   }
   if (action === 'chapter.move' || action === 'volume.delete' || action === 'chapter.search') {
     for (const [id, chapter] of Object.entries(novel.chapters) as [string, Row][]) {
-      if (action === 'chapter.search' && (chapter.deleted || (args.chapterId && args.chapterId !== id))) continue;
+      if (action === 'chapter.search' && !inSearchScope(chapter, args)) continue;
       await read.chapter(id, action !== 'chapter.search');
     }
   }

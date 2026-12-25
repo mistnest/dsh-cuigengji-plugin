@@ -14,7 +14,7 @@ import {HistoryVersionControl,historyVersionLabel} from './HistoryVersionControl
 import type {HistoryMetadata} from '../../../workspace/cleanup/policy.ts';
 type Version=Pick<HistoryMetadata,'pinned'|'milestone'>&Card&{kind:string;reason?:string;content?:string;timestamp?:string;updatedAt?:string;actor?:{kind?:string}};
 const labels:Record<string,string>={title:'标题',name:'名称',summary:'摘要',content:'正文',type:'类型',scope:'范围',status:'状态',threads:'故事线',chapterRefs:'正文引用',memoryRefs:'关联设定',storyTime:'适用阶段',factType:'事实属性',sources:'正文来源',aliases:'别名',knownBy:'知情人物',dependsOn:'依赖设定'};
-const names:Record<string,string>={character_card:'角色卡',world_entry:'世界书',world_book:'世界书',idea:'讨论中',selected:'准备采用',written:'已写入正文',dropped:'暂不采用',long:'长期',phase:'阶段',near:'近期',unspecified:'未指定',active:'使用中',stale:'待核对',unconfirmed:'待讨论',retired:'已停用',fact:'事实',belief:'角色认知',misunderstanding:'误解',plan:'计划'};
+const names:Record<string,string>={character_card:'角色卡',world_entry:'世界书',world_book:'世界书',idea:'待写',selected:'待写',written:'已写',dropped:'作废',long:'长期',phase:'阶段',near:'近期',unspecified:'未指定',active:'使用中',stale:'待核对',unconfirmed:'待讨论',retired:'已停用',fact:'事实',belief:'角色认知',misunderstanding:'误解',plan:'计划'};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 export async function readCardVersions(call:FeatureCall,kind:'planning'|'memory',novelId:string,nodeId:string,revision?:number):Promise<Version[]> {
   const args={novelId,nodeId,...(revision!==undefined?{revision,includeContent:true}:{})};

@@ -61,7 +61,7 @@ function counts(projects) {
       result.beats += active(board.nodes).length;
       result.decorations += active(board.decorations).length;
     }
-    result.presets += n.preset || typeof n.creativeMemory === "string" && n.creativeMemory.trim() ? 1 : 0;
+    result.presets += n.preset || n.memoryCollection?.items.length || typeof n.creativeMemory === "string" && n.creativeMemory.trim() ? 1 : 0;
   }
   return result;
 }

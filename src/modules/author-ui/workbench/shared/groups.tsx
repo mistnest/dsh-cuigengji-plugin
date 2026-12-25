@@ -2,7 +2,7 @@ import React from 'react';
 import type {Group} from '../../../workspace/settings/rules/groups.ts';
 import {groupRows} from '../../../workspace/cards/directory/groups.ts';
 
-export type GroupItem = Pick<Group,'id'|'name'|'summary'|'revision'|'parentId'|'pageId'|'position'>;
+export type GroupItem = Pick<Group,'id'|'name'|'summary'|'revision'|'parentId'|'pageId'|'position'|'width'|'height'>;
 export const filterGroup=(value:string):string|null|undefined=>value==='__ungrouped'?null:value||undefined;
 /** Directory membership is independent from entry type, canvas and story relationships. */
 export function GroupSelect({groups,value,onChange}:{groups:GroupItem[];value?:string|null;onChange:(id:string|null)=>void}){

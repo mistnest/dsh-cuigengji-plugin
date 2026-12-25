@@ -117,7 +117,11 @@ function applyCleanup(state, selection, preview) {
   } else {
     const novel = getNovel(state, selection.novelId);
     if (selection.scope === "chapter-trash") {
-      for (const id of ids) delete novel.chapters[id];
+      for (const id of ids) {
+        delete novel.chapters[id];
+        if (novel.annotations) delete novel.annotations[id];
+      }
+      if (novel.annotations && !Object.keys(novel.annotations).length) delete novel.annotations;
       for (const binding of Object.values(state.bindings)) if ((binding.activeNovelId || binding.novelId) === novel.id && ids.includes(binding.chapterId)) binding.chapterId = null;
     } else {
       const revisions = new Set(ids.map(Number));

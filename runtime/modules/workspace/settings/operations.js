@@ -37,7 +37,6 @@ const settingOperations = [
     read("settings.get"),
     write("historyPolicy.set"),
     write("graph.version.pin"),
-    read("context.readTrace"),
     write("graph.directory.move"),
     read("graph.layout.get")
   ])

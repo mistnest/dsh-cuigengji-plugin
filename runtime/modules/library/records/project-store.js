@@ -30,6 +30,7 @@ import { ordinaryBindings } from "../../workspace/novels/session/state.js";
 import { parseJsonFile } from "../../../platform/files/json-file.js";
 import { exists } from "../upgrade/backup.js";
 import { migrateIndexedLayout, readableLayout } from "../upgrade/layout-migrations.js";
+import { AnnotationRecords } from "./annotation-records.js";
 import { galleryIndex } from "../../workspace/cards/image-types.js";
 import { sectionPaths, sectionFiles, creativeMemoryFile } from "./section-files.js";
 import { directoryCounts, workspaceSummary } from "./workspace-summary.js";
@@ -113,9 +114,13 @@ class ProjectStore extends AtomicStore {
     }
   }
   queryScope = new AsyncLocalStorage();
+  get publishedEpoch() {
+    return this.queryScope.getStore()?.epoch;
+  }
   withPublishedView(read, projection = false) {
     if (this.queryScope.getStore()) return read();
-    return this.transaction.readSnapshot((get, journal) => this.queryScope.run({
+    return this.transaction.readSnapshot((get, journal, head) => this.queryScope.run({
+      epoch: head?.rootEpoch,
       get,
       installing: Boolean(journal),
       entries: journal && new Map(journal.entries.map((e) => [e.path, e.stage !== null]))
@@ -390,6 +395,7 @@ class ProjectStore extends AtomicStore {
       id,
       project,
       loaded: /* @__PURE__ */ new Set(),
+      annotations: new AnnotationRecords(files, project.sections.includes("annotations")),
       chapters: new ChapterRecords(files),
       settings: new SettingRecords(files, Boolean(this.queryScope.getStore())),
       planning: new PlanningRecords(files, project.sections.includes("planning"))
@@ -398,11 +404,10 @@ class ProjectStore extends AtomicStore {
     view.books.set(id, loaded);
     return loaded;
   }
-  async preserveLegacyPlan(novelId, novel) {
+  async collectLegacyPlanBackup(novelId, novel) {
     const path = "before-planning-" + digest(novelId) + ".json";
-    if (!await exists(join(this.root, path))) {
-      await this.transaction.commit(/* @__PURE__ */ new Map([[path, JSON.stringify({ format: "cuigengji", schemaVersion: 1, novel })]]));
-    }
+    if (await exists(join(this.root, path))) return /* @__PURE__ */ new Map();
+    return /* @__PURE__ */ new Map([[path, JSON.stringify({ format: "cuigengji", schemaVersion: 1, novel })]]);
   }
   async sessionAudit(sessionId, value) {
     const path = "audit/" + digest(sessionId || "human") + ".jsonl";
@@ -422,6 +427,7 @@ class ProjectStore extends AtomicStore {
   }
   async creativeMemory(novel, book, view) {
     if (book.loaded.has("creativeMemory")) return;
+    await this.section(novel, book, view, "memoryCollection");
     const path = bookPath(book.id, view.library.directories) + "/" + creativeMemoryFile;
     try {
       const content = await this.publishedText(path);
@@ -701,15 +707,23 @@ class ProjectStore extends AtomicStore {
     const project = await this.json(`${base}/project.json`);
     if (!isRecord(project?.novel) || project.novel.id !== targetId || !Array.isArray(project.sections) || !isRecord(project.preview)) corrupt("\u4F5C\u54C1\u4FE1\u606F\u65E0\u6548");
     const novel = { ...structuredClone(project.novel), chapters: {}, nodes: {}, edges: {} };
-    const hasCreativeMemory = project.sections.includes("creativeMemory") || await this.publishedText(base + "/" + creativeMemoryFile).then(() => true, (error) => {
-      if (errorCode(error) === "ENOENT") return false;
-      throw error;
-    });
-    if (hasCreativeMemory) {
-      novel.creativeMemory = "";
-      return { hit: true, value: await run({ library, bindings, novel }) };
+    let template = false;
+    if (project.sections.includes("memoryCollection")) {
+      novel.memoryCollection = await this.json(base + "/" + sectionPaths.memoryCollection);
+      template = novel.memoryCollection.items.some((item) => item.enabled && item.legacyTemplate && item.content.includes("{{"));
+    } else {
+      const md = await this.publishedText(base + "/" + creativeMemoryFile).catch((error) => {
+        if (errorCode(error) !== "ENOENT") throw error;
+        return void 0;
+      });
+      if (md !== void 0 || project.sections.includes("creativeMemory")) {
+        novel.creativeMemory = md?.replace(/^\uFEFF/, "") ?? "";
+        return { hit: true, value: await run({ library, bindings, novel }) };
+      }
+      if (project.sections.includes("preset")) novel.preset = await this.json(base + "/" + sectionPaths.preset);
+      template = !!novel.preset?.enabled;
     }
-    if (project.sections.includes("variables")) {
+    if (template && project.sections.includes("variables")) {
       novel.variables = await this.json(`${base}/${sectionPaths.variables}`);
       if (novel.variables?.enabled && rawBinding.chapterId) {
         const files = {
@@ -719,17 +733,7 @@ class ProjectStore extends AtomicStore {
         await new ChapterRecords(files).readIndex(novel);
       }
     }
-    const loadSnapshot = async (_novelId, sid) => {
-      const capturePath = sid ? `${base}/runtime/presets/${digest(sid)}.json` : void 0;
-      const snapshot = capturePath ? await this.json(capturePath, void 0, true) : void 0;
-      if (snapshot !== void 0) {
-        if (!isRecord(snapshot) || typeof snapshot.enabled !== "boolean" || typeof snapshot.name !== "string" || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || typeof snapshot.content !== "string") corrupt("\u4F1A\u8BDD\u9884\u8BBE\u5FEB\u7167\u65E0\u6548");
-        return { snapshot };
-      }
-      const preset = project.sections.includes("preset") ? await this.json(`${base}/${sectionPaths.preset}`) : void 0;
-      return { preset, capturePath };
-    };
-    return { hit: true, value: await run({ library, bindings, novel, loadSnapshot }) };
+    return { hit: true, value: await run({ library, bindings, novel }) };
   }
   /** Read-only directory statistics, including before an older library has been migrated. */
   async readDirectoryOverview() {
@@ -761,6 +765,8 @@ class ProjectStore extends AtomicStore {
       await book.memoryIndex();
       await book.section("memoryGroups");
       await book.board();
+      const novel = records.state.novels[id];
+      if (own(novel, "creativeMemory")) novel.creativeMemory = "";
       await book.section("preset");
     }
     return records.state;
@@ -798,6 +804,8 @@ class ProjectStore extends AtomicStore {
         const book = await this.book(state, view, id), novel = state.novels[id];
         return {
           full: () => this.fullBook(state, view, book),
+          annotationIndex: () => book.annotations.readIndex(novel),
+          annotations: (chapterId) => book.annotations.read(novel, chapterId),
           chapterIndex: () => book.chapters.readIndex(novel),
           chapter: (id2, history) => book.chapters.read(novel, id2, history),
           memoryIndex: () => book.settings.readIndex(novel),
@@ -825,6 +833,7 @@ class ProjectStore extends AtomicStore {
     for (const [field] of sectionFiles) await this.section(novel, book, view, field);
     await book.planning.readAll(novel);
     await this.allImages(novel, book, view);
+    await book.annotations.read(novel);
   }
   async fullBook(state, view, book, materializeSettingHistory = true) {
     const novel = state.novels[book.id];
@@ -881,6 +890,7 @@ class ProjectStore extends AtomicStore {
           changes.set(base + "/" + path, null);
         }
       };
+      await book.annotations.stage(novel, bookChanges);
       if (book.chapters.loaded) {
         await book.chapters.stage(novel, await this.occupiedFiles(sourceBase, "chapters"), bookChanges);
       }

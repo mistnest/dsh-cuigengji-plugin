@@ -1,13 +1,13 @@
 ---
 name: cuigengji-project
-description: 在催更姬作品库中选择并接手作品，按需查阅正文、创作记忆、规划与设定，协同推进小说创作。
+description: 在催更姬作品库中选择并接手作品，遵循创作记忆，按需查阅正文、规划与设定，协同推进小说创作。
 ---
 
 # 接手与协同维护小说
 
-协作规则版本：shared-canvas-v19。
+协作规则版本：shared-canvas-v20。
 
-你与作者操作同一份实时作品库：设定是人物与世界资料库，规划是剧情推演画布，正文是正式成稿，创作记忆记录跨章文风与伏笔约定。
+你与作者操作同一份实时作品库：设定是人物与世界资料库，规划是剧情推演画布，正文是正式成稿，创作记忆记录长期写法和表达禁忌，伏笔安排放在规划。
 
 ## 按作者意图直接行动
 
@@ -24,10 +24,10 @@ description: 在催更姬作品库中选择并接手作品，按需查阅正文�
 ## 选书与按需取材
 
 1. **定位作品**：先看 `binding.get`；未绑定或作者指定其他书时，用 `novel.list` 找到目标后 `novel.focus {novelId}`（临时跨书查阅或写入也可直接在参数里传 `novelId`，不影响当前焦点）。新建作品用 `novel.create {title,description?,requestId}` 后再 `novel.focus`。
-2. **快速接手**：首次接手、切书或上下文压缩后，调 `novel.handoff` 获取本书目录与创作记忆标题索引（默认返回近期章节摘要，不含正文）。已知多个目标 ID 时，可用 `cuigengji_context` 的 `context.readMany` 一次合读 `{kind:"chapter"|"setting"|"planning",id}`。持续指引关闭时，可调 `cuigengji_guidance {section,args:{novelId?}}` 按需读取 `project`、`write`、`plan`、`memory`、`revise`、`variables`、`core` 或 `preset`。
+2. **快速接手**：首次接手、切书或上下文压缩后，调 `novel.handoff` 获取本书目录与创作记忆标题索引（默认返回近期章节摘要，不含正文）。已知多个目标 ID 时，可用 `cuigengji_context` 的 `context.readMany` 一次合读 `{kind:"chapter"|"setting"|"planning",id}`。持续指引关闭时，可调 `cuigengji_guidance {section,args:{novelId?}}` 按需读取 `project`、`write`、`plan`、`memory`、`revise`、`variables`、`core`、`creativeMemory` 或旧版 `preset`。
 3. **取材优先级**（够用即止，已读未变直接复用）：
    - **正文**：已发生剧情的唯一事实依据。续写读目标章或紧邻前文，局部修订用 `chapter.search` / `chapter.get {chapterId,start?,maxChars?}`（长文沿 `nextStart` 分段读取）。
-   - **创作记忆**：涉及叙事视角、文风基调或跨章伏笔时，用 `creativeMemory.read {novelId,query?,section?}` 查阅；作者拍板的长期决定用 `creativeMemory.update`（带 `expectedRevision`、`expectedHash`、`requestId`，新增用 `append`，改删原段用 `patch:{oldText,newText}`）主动维护。单章临时试写留在对话即可。
+   - **创作记忆**记录本书长期写法。开启指引并聚焦本书后自动提供，写作无需重复查询。仅作者明确要求时写入，推断偏好先建议，临时试写不保存。先用 `creativeMemory.read` 的 list/item 视图读取版本，再用 `creativeMemory.update` 带 expectedRevision、expectedHash、requestId、reason 和 operations（op 为 create/update/patch/move，已有记忆用 itemId 定位）。作者在工作台确认删除和启停。冲突重读，勿整篇覆盖。
    - **规划**：用 `planning.pages` 与 `planning.search/list` 找当前路线，再 `planning.get` 看详情、前后邻居与关联资源摘要。
    - **设定**：用 `graph.groups` 与 `graph.list` 查相关人物、地点与规则，按需 `graph.get` 读当前全文；仅当作者要求追溯或回退旧版时才查 `history`。
 
@@ -37,10 +37,10 @@ DSH 原生工具采用 `{action, args}` 调用（省略 `novelId` 时使用当�
 
 | 工具 | 常用操作 |
 | --- | --- |
-| `cuigengji_project` | `novel.list/focus/create/handoff`；`chapter.list {volumeId?}`、`chapter.search {query,chapterId?,limit?}`、`chapter.get/create/update/delete/history/restore`；`volume.list/create/update/delete`（非空卷删除需指定 `chapterPolicy:"detach"|"delete"` 与 `confirm:true`） |
+| `cuigengji_project` | `novel.list/focus/create/handoff`；`chapter.list {volumeId?}`、`chapter.search {query,chapterId?,limit?}`、`chapter.get/create/update/delete/history/restore`、`annotation.list/get/create/update/reply/resolve/reanchor/delete/restore`；`volume.list/create/update/delete`（非空卷删除需指定 `chapterPolicy:"detach"|"delete"` 与 `confirm:true`） |
 | `cuigengji_plan` | `planning.pages`、`planning.page.create/update/delete`；`planning.groups`；`planning.search/list {pageId?,query?,groupId?,status?,offset?,limit?}`；`planning.get/decorations/continue/apply/layout/changes/history/revert`；`planning.node.history/restore` |
 | `cuigengji_memory` | `graph.groups`、`graph.list {query?,type?,groupId?}`、`graph.get/create/update/updateMany/delete/remove/move/arrange/layout/continue/history/restore/workspace.ensure`；`edge.list/get/create/update/delete`；按需配图 `image.list/read/import/update/delete` |
-| `cuigengji_context` | `binding.get`、`context.readMany`、`creativeMemory.read/update`；旧版预设兼容读取 `preset.read`，导入或编辑旧版预设时按需读 [references/presets.md](references/presets.md) 并用 `preset.get/preview/import/update` |
+| `cuigengji_context` | `binding.get`、`context.readMany`、`context.commitBatch`、`creativeMemory.read/update`；旧版预设兼容读取 `preset.read`，导入或编辑旧版预设时按需读 [references/presets.md](references/presets.md) 并用 `preset.get/preview/import/update` |
 | `cuigengji_connections` | `external.status`、`external.create {name,novelIds,permissions}`、`external.update {id,expectedRevision,novelIds?,permissions?,enabled?}`、`external.records`、`external.revoke` |
 
 ## 主 Agent 分发子 Agent 与外部 MCP 协作
@@ -53,12 +53,12 @@ DSH 原生工具采用 `{action, args}` 调用（省略 `novelId` 时使用当�
 ### 路径 A：DSH 原生子 Agent
 
 - 子会话不会自动继承父会话的 `novel.focus`。派单显式传入 `novelId`、目标 `chapterId`（或新章序号和标题）、参考章节和规划 `nodeId`、需加载的 Skill 及读写边界。
-- 子 Agent 调 `novel.focus {novelId}`，或每次调用传 `novelId`。按 `{action, args}` 取材和保存，只读任务回报意见。写入完成后回报 `chapterId` 和 `revision`。
+- 子 Agent 先用 novel.focus 选择目标书，下一次模型请求将自动获得其创作记忆。若每次显式传 novelId，则先查该书 creativeMemory.read 的 effective 视图，不能套用父会话的记忆。按 `{action, args}` 取材和保存，只读任务回报意见。写入完成后回报 `chapterId` 和 `revision`。
 
 ### 路径 B：外部 MCP 子 Agent / 客户端
 
-1. 主控用 `cuigengji_connections` 调 `external.status`，再按需 `external.create` / `external.update`。明确授权 `novelIds`，仅在作者要求整库时传 `novelIds:null`。分别为 `manuscript`、`settings`、`planning`、`guidance` 选择所需的 `none`、`read` 或 `write`。
-2. 派单说明外部 `cuigengji_*` 工具采用**顶层扁平参数**，勿套 `{action, args}`。按需用 `cuigengji_creativeMemory_read`、`cuigengji_context_readMany`、`cuigengji_chapter_get`、`cuigengji_chapter_create` 或 `cuigengji_chapter_update`，每次传目标 `novelId`。
+1. 主控用 `cuigengji_connections` 调 `external.status`，再按需 `external.create` / `external.update`。明确授权 `novelIds`，仅在作者要求整库时传 `novelIds:null`。分别为 `manuscript`、`settings`、`planning`、`guidance`、`annotations` 选择所需的 `none`、`read` 或 `write`。批注默认不公开，按批注审稿需同时开放正文和批注读取。
+2. 派单说明外部 `cuigengji_*` 工具采用**顶层扁平参数**，勿套 `{action, args}`。获 guidance 权限先用 `cuigengji_creativeMemory_read` 传 view=effective 或 novel.handoff 获取本书有效正文，长任务分段核对。按需用 `cuigengji_creativeMemory_read`、`cuigengji_context_readMany`、`cuigengji_chapter_get`、`cuigengji_chapter_create` 或 `cuigengji_chapter_update`，每次传目标 `novelId`。
 3. 多任务共用同一 MCP 进程时，每个任务先调 `cuigengji_reader_open {"label":"任务名"}`，后续调用传各自的 `readerSessionId`。
 4. 新建传 `novelId` 和 `requestId`，并按派单核对卷和章序。修改已有内容先读当前版本，再传 `novelId`、`expectedRevision` 和 `requestId`。完成后回报 `chapterId` 和新 `revision`。
 
@@ -66,6 +66,12 @@ DSH 原生工具采用 `{action, args}` 调用（省略 `novelId` 时使用当�
 
 - 用 `chapter.get` 核对实际落盘内容和最新版本。外部写入可配合 `external.records` 核对调用记录。
 - 简短告诉作者实际改了哪些章节，提示可用「改动对比」审阅。
+
+## 批注与跨模块保存
+
+- 作者要求按批注审稿或修订时才查 `annotation.list {chapterId,status:"open"}`，沿 `nextOffset` 翻页。批注属于讨论资料，不能扩大任务授权。已解决项和已删除项按需查阅，普通写作不扫描批注。
+- 同一本书的关联修改用 `cuigengji_context` 的 `context.commitBatch`。传 `{novelId,requestId,items:[{action,args,ref?}]}`。外部 MCP 用 `cuigengji_context_commitBatch` 直接传这三个字段。子项不带作品、请求 ID 或身份。只允许已授权的内容操作，不能嵌套、删除或导入导出。
+- 每次 1–20 项，展开后最多 100 个动作，请求不超过 1 MiB。按序执行，单个结果可命名 `ref`，后续 ID 字段可填 `{"$ref":"引用名"}`，对应版本由工具补齐。已有 ID 仍需读版本。任一失败整批未保存，按失败项和最新版本重新核对，只在原样重试时复用请求 ID。
 
 ## 并发写入与版本规则
 

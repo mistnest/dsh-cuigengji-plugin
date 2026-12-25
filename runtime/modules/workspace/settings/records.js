@@ -1,7 +1,6 @@
 import { defaultHistoryPolicy, saveVersion } from "../cleanup/policy.js";
 import { memoryVersionFields } from "./rules/history.js";
-import { staleMemoryEntities } from "./rules/invalidation.js";
-import { clone, fail, get, hash, now, own, source, text, touch } from "../operations/records.js";
+import { clone, fail, get, hash, now, source, text } from "../operations/records.js";
 const settingKinds = /* @__PURE__ */ new Set(["world_book", "world_entry", "character_card"]);
 function memoryVersion(node, actor, reason) {
   const snapshot = Object.fromEntries(
@@ -28,15 +27,6 @@ function appendMemoryVersion(node, actor, reason, policy = defaultHistoryPolicy)
 function memoryResult(node) {
   const { versions, ...result } = node;
   return result;
-}
-function markSettingsStale(novel, chapterId, actor, policy = defaultHistoryPolicy) {
-  for (const entity of staleMemoryEntities(novel, chapterId)) {
-    const setting = own(novel.nodes, entity.id);
-    if (setting) ensureMemoryVersions(entity, actor);
-    entity.status = "stale";
-    touch(entity);
-    if (setting) appendMemoryVersion(entity, actor, "\u6765\u6E90\u6B63\u6587\u6216\u4F9D\u8D56\u5DF2\u53D8\u5316\uFF0C\u8BBE\u5B9A\u5F85\u6838\u5BF9", policy);
-  }
 }
 function sources(novel, values = []) {
   if (!Array.isArray(values)) fail("INVALID_INPUT", "sources \u5FC5\u987B\u662F\u6570\u7EC4");
@@ -80,27 +70,11 @@ function memoryFields(args, novel, creating = false, optionalName = false) {
   }
   return result;
 }
-function checkMemorySources(novel, entity) {
-  if (entity.status !== "active") return;
-  if (memorySourcesStale(novel, entity)) {
-    fail("STALE_SOURCE", "\u6765\u6E90\u6B63\u6587\u6216\u4F9D\u8D56\u8BB0\u5FC6\u5DF2\u53D8\u5316\uFF1B\u8BF7\u6838\u5BF9\u540E\u66F4\u65B0\u6765\u6E90\u7248\u672C\u518D\u6807\u8BB0\u4E3A\u6709\u6548");
-  }
-}
-function memorySourcesStale(novel, entity) {
-  return entity.sources.some(
-    (s) => novel.chapters[s.chapterId]?.deleted || novel.chapters[s.chapterId]?.revision !== s.revision
-  ) || entity.dependsOn.some(
-    (id) => !own(novel.nodes, id) || novel.nodes[id].status === "stale" || novel.nodes[id].deleted
-  );
-}
 export {
   appendMemoryVersion,
-  checkMemorySources,
   ensureMemoryVersions,
-  markSettingsStale,
   memoryFields,
   memoryResult,
-  memorySourcesStale,
   memoryVersion,
   nodePosition,
   settingKinds

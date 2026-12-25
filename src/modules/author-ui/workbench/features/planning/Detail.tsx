@@ -10,7 +10,6 @@ type DetailProps = Omit<FeatureServices, 'tick'> &
     latest?: ReturnType<typeof usePlanningWorkspace>['nodes'][number];
     onChapter: (id: string) => void;
     onMemory: (id: string) => void;
-    onEnter: () => void;
     onSelect: (id: string) => void;
   };
 import React, { useEffect, useState } from 'react';
@@ -22,7 +21,7 @@ import { useDocumentDraft } from '../../shared/document-editor.tsx';
 import { ResourceState, saveShortcut } from '../../shared/ui.tsx';
 import { useDialog } from '../../dialog.tsx';
 import { ChapterEvidence } from '../../shared/evidence.tsx';
-import { statusNames, scopeNames } from './model.ts';
+import { statusNames } from './model.ts';
 import { DocumentHeading, DocumentBody, type ArchiveChip } from '../../shared/DocumentPresentation.tsx';
 import { CardComparison } from '../../shared/CardComparison.tsx';
 import { CardGallery } from '../../shared/CardImages.tsx';
@@ -69,7 +68,6 @@ function PlanningEditor({
   close,
   onChapter,
   onMemory,
-  onEnter,
   continueFrom,
   onSelect,
 }: DetailProps & { initial: PlanningNode }) {
@@ -185,7 +183,6 @@ function PlanningEditor({
   const parentNode = value.parentId ? nodes.find((n) => n.id === value.parentId) : undefined;
   const headerChips: ArchiveChip[] = [
     ...(parentNode ? [{ label: `所属：${parentNode.title}` }] : []),
-    ...(value.scope && value.scope !== 'unspecified' ? [{ label: `${scopeNames[value.scope]}范围` }] : []),
     ...value.threads.map((t) => ({ label: `# ${t}` })),
   ];
   const beforeNodes = adjacent('before');
@@ -213,17 +210,10 @@ function PlanningEditor({
               <select
                 aria-label="快捷切换进展"
                 disabled={busy || value.deleted}
-                value={value.status}
+                value={value.status==='idea'?'selected':value.status}
                 onChange={(e) => quickChangeStatus(e.target.value as PlanningNode['status'])}
               >
-                {Object.entries(statusNames).map(([v, l]) => {
-                  const needChapter = v === 'written' && value.chapterRefs.length === 0 && value.status !== 'written';
-                  return (
-                    <option key={v} value={v} disabled={needChapter}>
-                      {needChapter ? `${l}（需关联章节）` : l}
-                    </option>
-                  );
-                })}
+                {Object.entries(statusNames).filter(([v])=>v!=='idea').map(([v,l])=><option key={v} value={v}>{l}</option>)}
               </select>
               <span className="detail-status-caret" aria-hidden="true">
                 ▾
@@ -262,9 +252,6 @@ function PlanningEditor({
             ···
           </summary>
           <div className="menu-panel">
-            <button type="button" disabled={busy || dirty || value.deleted} onClick={onEnter}>
-              新建子情节
-            </button>
             <button type="button" onClick={() => setEdgeManagerOpen((v) => !v)}>
               {edgeManagerOpen ? '收起连线管理' : '调整连线…'}
             </button>
@@ -361,35 +348,12 @@ function PlanningEditor({
             <div className="detail-edit-grid">
               <label>
                 讨论进展
-                <select value={value.status} onChange={(e) => set('status', e.target.value)}>
-                  {Object.entries(statusNames).map(([v, l]) => (
+                <select value={value.status==='idea'?'selected':value.status} onChange={(e) => set('status', e.target.value)}>
+                  {Object.entries(statusNames).filter(([v])=>v!=='idea').map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
-              </label>
-              <label>
-                范围
-                <select value={value.scope} onChange={(e) => set('scope', e.target.value)}>
-                  {Object.entries(scopeNames).map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                所属阶段
-                <select value={value.parentId || ''} onChange={(e) => set('parentId', e.target.value || null)}>
-                  <option value="">当前画布根目录</option>
-                  {nodes
-                    .filter((n) => n.id !== id)
-                    .map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.title}
-                      </option>
-                    ))}
                 </select>
               </label>
               <label>
@@ -514,9 +478,6 @@ function PlanningEditor({
             上下游剧情推进 <small>{beforeNodes.length + afterNodes.length}</small>
           </h3>
           <div className="detail-rel-head-actions">
-            <button type="button" disabled={busy || dirty || value.deleted} onClick={onEnter}>
-              ＋ 子情节
-            </button>
             <button
               type="button"
               disabled={busy || dirty || value.deleted}

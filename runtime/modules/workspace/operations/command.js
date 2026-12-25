@@ -1,12 +1,13 @@
-import { clone, fail, hash, source } from "./records.js";
-import { recordActivity, tracksActivity, tracksProse } from "../activity/activity.js";
-import { manuscriptProgress } from "../chapters/progress.js";
+import { fail, hash, source } from "./records.js";
+import { batchSignature } from "./commit-batch.js";
+import { parseBatch } from "./batch-input.js";
+import { executeTrackedOperation } from "../activity/activity.js";
 import { novelLifecycleActions } from "../novels/lifecycle.js";
 function validateWorkspaceOperation(action, args, actor) {
   if (!args || typeof args !== "object" || Array.isArray(args)) fail("INVALID_INPUT", "\u53C2\u6570\u5FC5\u987B\u662F\u5BF9\u8C61");
   if (action === "chapter.replace" && actor.kind !== "human")
     fail("HUMAN_REQUIRED", "\u6279\u91CF\u66FF\u6362\u7531\u4F5C\u8005\u5728\u67E5\u627E\u9762\u677F\u786E\u8BA4");
-  if ((action.endsWith(".version.pin") || action === "historyPolicy.set" || action === "context.readTrace") && actor.kind !== "human")
+  if ((action.endsWith(".version.pin") || action === "historyPolicy.set") && actor.kind !== "human")
     fail("HUMAN_REQUIRED", "\u6B64\u64CD\u4F5C\u7531\u4F5C\u8005\u6267\u884C");
   if (action.startsWith("cleanup.") && actor.kind !== "human")
     fail("HUMAN_REQUIRED", "\u6C38\u4E45\u6E05\u7406\u7531\u4F5C\u8005\u5728\u9762\u677F\u786E\u8BA4");
@@ -17,36 +18,44 @@ function validateWorkspaceOperation(action, args, actor) {
 }
 function workspaceCommand(host, action, args, actor, beforeExecute) {
   validateWorkspaceOperation(action, args, actor);
+  const batch = action === "context.commitBatch" ? parseBatch(args) : void 0;
+  let targetId;
   return {
     load: () => host.loadForAction(action, args, actor),
-    guard: beforeExecute,
+    guard: async (state) => {
+      await beforeExecute?.(state);
+      if (batch) {
+        const binding = state.bindings[hash(actor.sessionId || "")];
+        targetId = args.novelId || binding?.activeNovelId || binding?.novelId;
+        if (!targetId || !Object.hasOwn(state.novels, targetId)) fail("NOVEL_REQUIRED", "\u8BF7\u6307\u5B9A\u6709\u6548\u4F5C\u54C1");
+        if (state.novels[targetId].archived) fail("NOVEL_RECYCLED", "\u4F5C\u54C1\u5DF2\u5728\u56DE\u6536\u7AD9");
+      }
+    },
     requestId: args.requestId,
-    signature: () => hash(JSON.stringify({ action, args, actor: source(actor) })),
+    signature: () => batch ? batchSignature({ action, args: { ...args, novelId: targetId }, actor: source(actor) }) : hash(JSON.stringify({ action, args, actor: source(actor) })),
     prepare: async (state) => {
       const binding = state.bindings[hash(actor.sessionId || "")];
       const novelId = args.novelId || binding?.activeNovelId || binding?.novelId;
       const novel = novelId && state.novels[novelId];
-      if (novelId && novel && (action.startsWith("planning.") || action === "novel.export") && novel.plan && !novel.planning) {
+      let attachments;
+      if (novelId && novel && (action.startsWith("planning.") || batch?.some((i) => i.action === "planning.apply") || action === "novel.export") && novel.plan && !novel.planning) {
         await host.hydrateNovel(state, novelId);
-        await host.preserveLegacyPlan(novelId, novel);
+        attachments = await host.collectLegacyPlanBackup(novelId, novel);
       }
-      return novelId;
+      return { novelId, attachments };
     },
-    apply: async (state, novelId) => {
-      const beforeNovel = tracksActivity(action) && novelId && state.novels[novelId] ? clone(state.novels[novelId]) : null;
-      const beforeProse = tracksProse(action) ? manuscriptProgress(state, novelId).words : void 0;
-      const result = await host.execute(state, action, args, actor);
-      recordActivity(
+    apply: async (state, { novelId, attachments }) => {
+      const result = await executeTrackedOperation(
         state,
+        novelId,
         action,
-        { ...args, novelId: novelId || args.novelId },
+        args,
         actor,
-        beforeNovel,
-        result,
-        beforeProse
+        () => host.execute(state, action, args, actor)
       );
       return {
         result,
+        attachments,
         novelId: ["novel.create", "novel.import"].includes(action) ? result.id : novelId
       };
     }

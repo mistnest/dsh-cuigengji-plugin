@@ -14,7 +14,7 @@ const legacyContracts = {
   preset: { inputSchema: presetJsonSchema, describe: presetActionDescription },
   variables: { inputSchema: variablesJsonSchema, describe: variableActionDescription },
   guidance: {
-    inputSchema: { type: "object", additionalProperties: true, properties: { section: { type: "string", enum: ["core", "project", "write", "plan", "memory", "revise", "variables", "preset", "all"] }, novelId: { type: "string" } } },
+    inputSchema: { type: "object", additionalProperties: true, properties: { section: { type: "string", enum: ["core", "project", "write", "plan", "memory", "revise", "variables", "creativeMemory", "preset", "all"] }, novelId: { type: "string" } } },
     describe: () => "\u6309\u9700\u8BFB\u53D6\u50AC\u66F4\u59EC\u7684\u5199\u4F5C\u6307\u5F15\u6A21\u5757\uFF0C\u586B\u5199 section\u3002\u57FA\u7840\u89C4\u5219\u4E0D\u8981\u6C42\u7ED1\u5B9A\u4F5C\u54C1\uFF1Bpreset/all \u4F1A\u9644\u5E26\u76EE\u6807\u4F5C\u54C1\u7684\u6709\u6548\u9884\u8BBE\uFF0C\u672A\u9009\u4F5C\u54C1\u65F6\u6CE8\u660E\u9884\u8BBE\u4E0D\u53EF\u7528\uFF0C\u89C4\u5219\u4ECD\u53EF\u8BFB\u53D6\u3002\u53C2\u8003\u6587\u4EF6\u76F8\u5BF9\u8FD4\u56DE\u7684 resourceBase\u3002"
   }
 };

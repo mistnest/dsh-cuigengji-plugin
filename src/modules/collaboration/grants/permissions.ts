@@ -22,6 +22,13 @@ export function parseLevels(input: unknown, base: Permissions) {
     throw Object.assign(new Error('请按模块指定 none、read 或 write'), { code: 'INVALID_INPUT' });
   }
   const levels = { ...base, ...input };
+  // Revoking manuscript access also revokes excerpts. Restoring manuscript
+  // access later must never silently restore a previously granted permission.
+  if(levels.manuscript==='none'){
+    if(Object.hasOwn(input,'annotations')&&levels.annotations!=='none')
+      throw Object.assign(new Error('正文批注包含摘录，请先开放正文读取。'),{code:'INVALID_INPUT'});
+    levels.annotations='none';
+  }
   return {
     modules: READER_MODULES.filter((m) => levels[m] !== 'none'),
     writableModules: READER_MODULES.filter((m) => levels[m] === 'write'),

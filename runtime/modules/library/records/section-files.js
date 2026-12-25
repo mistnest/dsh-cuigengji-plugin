@@ -1,4 +1,5 @@
 const sectionPaths = {
+  memoryCollection: "memory.json",
   edges: "settings/relations.json",
   memoryGroups: "settings/groups.json",
   variables: "variables.json",

@@ -33,7 +33,7 @@ export async function layoutPlanning(novel:PlanningNovel,args:Args,actor:{kind?:
     if(chosen.length+included.length>200)fail('INVALID_INPUT','一次整理最多 200 项，请选择局部区域');
     const positions=placeBeside(await arrangeFolders(chosen,Object.values(board.edges).filter(e=>!e.deleted),included,args.foldedIds),objects,Object.values(board.edges).filter(e=>!e.deleted),true);
     if(preview)return {positions};
-    const operations:Operation[]=Object.entries(positions).map(([id,p])=>board.groups[id]?{op:'group.update',id,expectedRevision:board.groups[id].revision,value:{position:{x:p.x,y:p.y}}}:board.decorations?.[id]?{op:'decoration.update',id,expectedRevision:board.decorations[id].revision,value:{position:{x:p.x,y:p.y},...(p.width?{width:p.width,height:p.height}:{})}}:{op:'node.update',id,expectedRevision:board.nodes[id].revision,value:{position:{x:p.x,y:p.y}}});
+    const operations:Operation[]=Object.entries(positions).map(([id,p])=>board.groups[id]?{op:'group.update',id,expectedRevision:board.groups[id].revision,value:{width:null,height:null,position:{x:p.x,y:p.y}}}:board.decorations?.[id]?{op:'decoration.update',id,expectedRevision:board.decorations[id].revision,value:{position:{x:p.x,y:p.y},...(p.width?{width:p.width,height:p.height}:{})}}:{op:'node.update',id,expectedRevision:board.nodes[id].revision,value:{position:{x:p.x,y:p.y}}});
     if(!operations.length)return {sequence:board.sequence,changed:[],positions};
     return {...planningAction(novel,'planning.apply',{requestId:args.requestId,expectedSequence:args.expectedSequence,operations,reason:'整理画布与文件夹'},actor) as object,positions};
   }

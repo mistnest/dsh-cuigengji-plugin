@@ -18,7 +18,7 @@ export const documentStyles=`
 .cuigengji .workspace-detail details.detail-more-menu {border:0;margin:0;padding:0;display:inline-flex;align-items:center;}
 .cuigengji .workspace-detail details.detail-more-menu>summary {border:1px solid transparent;background:transparent;color:var(--cg-muted);padding:4px 8px;min-width:30px;min-height:30px;font-size:15px;line-height:1;display:inline-flex;align-items:center;justify-content:center;}
 .cuigengji .workspace-detail details.detail-more-menu>summary:hover,.cuigengji .workspace-detail details.detail-more-menu[open]>summary {background:var(--cg-wash);color:var(--cg-ink);}
-.cuigengji .workspace-detail .detail-more-menu .menu-panel {width:184px;right:0;left:auto;top:calc(100% + 4px);}
+.cuigengji .workspace-detail .detail-more-menu .menu-panel {width:184px;right:0;left:auto;top:calc(100% + 6px);}
 .cuigengji .workspace-detail .detail-more-divider {height:1px;margin:4px 2px;background:var(--cg-line);}
 .cuigengji .document-save-state {font-size:11px;color:var(--cg-muted);white-space:nowrap;}
 
@@ -108,6 +108,13 @@ body[data-ds-dark-theme] .cuigengji .detail-status-pill.status-idea {color:#eba0
 .cuigengji .detail-ref-pill:hover {border-color:var(--cg-accent);background:var(--cg-wash);color:var(--cg-accent);}
 .cuigengji .detail-ref-pill .app-icon {width:12px;height:12px;color:var(--cg-muted);}
 .cuigengji .workspace-detail .source-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 10px;border:1px solid var(--cg-line);border-radius:8px;background:var(--cg-card);font-size:12px;}
+.cuigengji .workspace-detail .chapter-evidence {width:100%;box-sizing:border-box;}
+.cuigengji .chapter-evidence .source-meta {display:grid;flex:1 1 150px;min-width:0;gap:3px;}
+.cuigengji .chapter-evidence .source-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--cg-ink);}
+.cuigengji .chapter-evidence .source-version {display:flex;flex-wrap:wrap;line-height:1.45;color:var(--cg-muted);font-size:11.5px;}
+.cuigengji .chapter-evidence .source-version span {white-space:nowrap;}
+.cuigengji .chapter-evidence .source-warning::before {content:'·';margin:0 5px;}
+.cuigengji .chapter-evidence .source-actions {display:flex;flex-shrink:0;align-items:center;gap:6px;white-space:nowrap;}
 .cuigengji .workspace-detail .source-row>span {flex:1;min-width:140px;color:var(--cg-ink);}
 .cuigengji .workspace-detail .source-row button {margin:0;min-height:26px;padding:3px 8px;font-size:11.5px;}
 .cuigengji .workspace-detail .source-row pre {flex-basis:100%;margin:6px 0 0;}

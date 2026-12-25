@@ -1,3 +1,4 @@
+import {useSurfacePoll} from '../../shared/surface-activity.ts';
 import {useEffect,useRef,useState} from 'react';
 import {useDetailTrail} from '../../shared/detail-page.tsx';
 import {useWorkspacePreference,useWorkspaceResource,type FeatureServices} from '../../shared/workspace-state.ts';
@@ -26,7 +27,8 @@ export function useSettingsWorkspace({call,novelId,tick,run,busy}:FeatureService
  const visible=nodes.filter(n=>!folderId||Boolean(n.groupId&&scopeIds.has(n.groupId)));
  const canvasGroups=groups.filter(g=>scopeIds.has(g.id)&&g.id!==folderId).map(g=>({...g,parentId:g.parentId===folderId?null:g.parentId}));
  useEffect(()=>{if(pageReady&&folderId&&!groups.some(g=>g.id===folderId))setFolderId(null);},[pageReady,folderId,groups]);
- useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)setPoll(v=>v+1);},5000);return()=>{clearInterval(timer);request.current++;};},[]);
+ useSurfacePoll(setPoll,5000);
+ useEffect(()=>()=>{request.current++;},[]);
  const open=async(id:string,back=false,related=false)=>{const seq=++request.current;setError('');try{const data=await call('graph.get',{novelId,nodeId:id});if(seq===request.current){if(back)trail.back(id);else if(related)trail.visit(id);else trail.clear();const outside=Boolean(folderId&&(!data.groupId||!scopeIds.has(data.groupId)));if(outside)setFolderId(data.groupId||null);setNode(data);setSelected(id);if(outside||back||related)setFocused(id);setCreating(null);setEdge(null);}}catch(e:unknown){if(seq===request.current)setError(e instanceof Error?e.message:String(e));}};
  useEffect(()=>{if(selected)void open(selected);},[]);
  const close=()=>{if(trail.previous){void open(trail.previous,true);return;}request.current++;trail.clear();setNode(null);setEdge(null);setSelected(null);};
@@ -43,8 +45,12 @@ export function useSettingsWorkspace({call,novelId,tick,run,busy}:FeatureService
  const beginBatch=()=>{request.current++;trail.clear();setNode(null);setSelected(null);setBatch(true);setChecked([]);};
  const endBatch=()=>{setBatch(false);setChecked([]);};
  const connect=(from:string,to:string)=>setEdge({from,to,name:'',content:''});
- const connectDirect=(from:string,to:string)=>run(()=>call('edge.create',{novelId,from,to,name:'',content:'',requestId:crypto.randomUUID()}));
- const saveLayout=(points:Record<string,Point>,revisions:Record<string,number>={},requestId:string=crypto.randomUUID())=>run(()=>call('graph.layout',{novelId,requestId,positions:Object.entries(points).filter(([id])=>nodes.some(n=>n.id===id)).map(([nodeId,position])=>({nodeId,position,expectedRevision:revisions[nodeId]??nodes.find(n=>n.id===nodeId)?.revision})),folders:Object.entries(points).filter(([id])=>groups.some(g=>g.id===id)).map(([groupId,position])=>({groupId,position,expectedRevision:revisions[groupId]??groups.find(g=>g.id===groupId)?.revision}))}));
+ const connectDirect=(from:string,to:string,created:(edge:Required<Pick<SettingEdge,'id'|'revision'>>&SettingEdge)=>void)=>run(async()=>{
+   const result=await call('edge.create',{novelId,from,to,name:'',content:'',requestId:crypto.randomUUID()});
+   await resource.reload();
+   created(result);
+ });
+ const saveLayout=(points:Record<string,import('../../../../workspace/cards/canvas/model.ts').LayoutPoint>,revisions:Record<string,number>={},requestId:string=crypto.randomUUID(),membership:Record<string,string|null>={})=>run(()=>call('graph.layout',{novelId,requestId,positions:Object.entries(points).filter(([id])=>nodes.some(n=>n.id===id)).map(([nodeId,position])=>({nodeId,position,...(nodeId in membership?{groupId:membership[nodeId]??folderId}:{}),expectedRevision:revisions[nodeId]??nodes.find(n=>n.id===nodeId)?.revision})),folders:Object.entries(points).filter(([id])=>groups.some(g=>g.id===id)).map(([groupId,p])=>({groupId,position:{x:p.x,y:p.y},...(p.resetSize?{width:null,height:null}:{width:p.width,height:p.height}),expectedRevision:revisions[groupId]??groups.find(g=>g.id===groupId)?.revision}))}));
  const arrangeLayout=async(ids:string[],foldedIds:string[]=[])=>{const chosen=nodes.filter(n=>ids.includes(n.id)||groups.some(g=>ids.includes(g.id)&&groupMatches(groups,g.id)(n)));if(!chosen.length)return {};const result=await call('graph.layout.get',{novelId,scopeGroupId:folderId,mode:'all',grouped:true,foldedIds,members:chosen.map(n=>({id:n.id,expectedRevision:n.revision}))});return result.positions as Record<string,Point>;};
  const disconnect=(items:SettingEdge[])=>run(()=>call('edge.disconnect',{novelId,requestId:crypto.randomUUID(),confirm:true,edges:items.map(e=>({id:e.id,expectedRevision:e.revision}))}));
  const removeNodes=async(ids:string[])=>{if(ids.length&&!busy&&await confirm(`删除选中的 ${ids.length} 张设定卡片及其关系？`))await run(()=>call('graph.remove',{novelId,requestId:crypto.randomUUID(),confirm:true,members:ids.map(id=>({id,expectedRevision:nodes.find(n=>n.id===id)?.revision}))}));};

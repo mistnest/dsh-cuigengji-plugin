@@ -7,8 +7,9 @@ async function loadCardImages(action, args, read) {
     await read.imageGallery(imageGalleryKey(args.kind, args.nodeId));
   }
 }
-async function loadCanvasImages(action, args, read) {
-  if (["planning.layout", "planning.layout.get", "graph.arrange", "graph.layout.get"].includes(action)) {
+async function loadCanvasImages(action, args, read, agent = false) {
+  const placing = agent && (action === "graph.create" && args.position === void 0 || ["graph.continue", "planning.continue"].includes(action) && args.value?.position === void 0 || action === "planning.apply" && Array.isArray(args.operations) && args.operations.some((op) => (op?.op ?? op?.action) === "node.create" && op.value?.position === void 0));
+  if (placing || ["planning.layout", "planning.layout.get", "graph.arrange", "graph.layout.get"].includes(action)) {
     await read.imageIndex();
   }
   if (action === "graph.duplicate") {

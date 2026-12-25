@@ -8,12 +8,14 @@ export type Workspace = {
   [key: string]: any;
 };
 
-export type BookSection = 'edges' | 'memoryGroups' | 'variables' | 'preset' | 'plan'
+export type BookSection = 'memoryCollection' | 'edges' | 'memoryGroups' | 'variables' | 'preset' | 'plan'
   | 'tavernSources' | 'collaboration' | 'collaborationProgress';
 
 /** All reads populate the same in-memory novel while its workspace lock is held. */
 export interface BookReads {
   creativeMemory(): Promise<void>;
+  annotationIndex(): Promise<Record<string,{revision:number;count:number;open:number}>>;
+  annotations(chapterId?:string): Promise<void>;
   chapterIndex(): Promise<void>;
   chapter(id: string, history?: boolean): Promise<void>;
   memoryIndex(): Promise<void>;

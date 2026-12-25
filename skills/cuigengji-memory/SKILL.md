@@ -5,7 +5,7 @@ description: 创建、补充、修改或归类人物与世界设定，维护原�
 
 # 维护人物与世界设定
 
-共享协作规则：shared-canvas-v19。
+共享协作规则：shared-canvas-v20。
 
 设定库里每个人物（`character_card`）和世界词条（`world_entry`，含地点、势力、规则、器物）只维护一份活档案。作者讨论人物塑造、调整世界规则或梳理阵营关系时（除非明确只聊不存），主动查找并更新原卡与连线；后续变动直接改原卡、删去过时内容，把旧说法留给卡片历史版本，让当前卡片始终干净准确。
 
@@ -26,7 +26,7 @@ description: 创建、补充、修改或归类人物与世界设定，维护原�
 
 ## 事实状态与知情边界
 
-- **区分事实与认知**：`status`（`active`/`stale`/`unconfirmed`/`retired`）搭配 `factType`（`fact`/`belief`/`misunderstanding`/`unconfirmed`/`plan`）。作者敲定的设定用 `active` + `fact`（尚无正文出场时 `sources` 留空即可，已落入正文的事件可附上真实 `{chapterId,revision}`）；角色单方面的误解或信念用 `belief` / `misunderstanding`；还在比选的构想标 `unconfirmed`。
+- **区分事实与认知**：`status`（`active`/`stale`/`unconfirmed`/`retired`）由作者维护，`stale` 兼容旧资料，正文改动仅通过 `graph.get` 的 `sourceWarnings` 提示。搭配 `factType`（`fact`/`belief`/`misunderstanding`/`unconfirmed`/`plan`）。作者敲定的设定用 `active` + `fact`（尚无正文出场时 `sources` 留空即可，已落入正文的事件可附上真实 `{chapterId,revision}`）；角色单方面的误解或信念用 `belief` / `misunderstanding`；还在比选的构想标 `unconfirmed`。
 - **管好秘密范围**：涉及秘密或阶段性情报时，在 `knownBy` 填入知情角色卡 ID，用 `storyTime` 标明适用时期，帮助写作时守住人物视角边界。
 
 ## 目录整理、历史恢复与配图

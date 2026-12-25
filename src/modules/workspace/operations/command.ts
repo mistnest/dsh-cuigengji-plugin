@@ -1,7 +1,8 @@
 import type { Row, Workspace } from './record-reader.ts';
-import { clone, fail, hash, source } from './records.ts';
-import { recordActivity, tracksActivity, tracksProse } from '../activity/activity.ts';
-import { manuscriptProgress } from '../chapters/progress.ts';
+import { fail, hash, source } from './records.ts';
+import {batchSignature} from './commit-batch.ts';
+import {parseBatch} from './batch-input.ts';
+import { executeTrackedOperation } from '../activity/activity.ts';
 import { novelLifecycleActions } from '../novels/lifecycle.ts';
 
 /** The actions observed by the DSH session adapter. Other action results pass through the protocol. */
@@ -15,7 +16,7 @@ export interface WorkspaceDispatcher {
 interface CommandHost<Result> {
   loadForAction(action: string, args: Row, actor: Row): Promise<Workspace>;
   hydrateNovel(state: Workspace, id: string): Promise<unknown>;
-  preserveLegacyPlan(id: string, novel: Row): Promise<unknown>;
+  collectLegacyPlanBackup(id: string, novel: Row): Promise<Map<string, string | null>>;
   execute(state: Workspace, action: string, args: Row, actor: Row): Result | Promise<Result>;
 }
 
@@ -23,7 +24,7 @@ export function validateWorkspaceOperation(action:string,args:Row,actor:Row) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('INVALID_INPUT', '参数必须是对象');
   if (action === 'chapter.replace' && actor.kind !== 'human')
     fail('HUMAN_REQUIRED', '批量替换由作者在查找面板确认');
-  if ((action.endsWith('.version.pin') || action === 'historyPolicy.set' || action === 'context.readTrace') && actor.kind !== 'human')
+  if ((action.endsWith('.version.pin') || action === 'historyPolicy.set') && actor.kind !== 'human')
     fail('HUMAN_REQUIRED', '此操作由作者执行');
   if (action.startsWith('cleanup.') && actor.kind !== 'human')
     fail('HUMAN_REQUIRED', '永久清理由作者在面板确认');
@@ -42,43 +43,43 @@ export function workspaceCommand<Result>(
   beforeExecute?: (state: Workspace) => void,
 ) {
   validateWorkspaceOperation(action,args,actor);
+  const batch=action==='context.commitBatch'?parseBatch(args):undefined;
+  let targetId:string|undefined;
   return {
     load: () => host.loadForAction(action, args, actor),
-    guard: beforeExecute,
+    guard: async(state:Workspace)=>{
+      await beforeExecute?.(state);
+      if(batch){
+        const binding=state.bindings[hash(actor.sessionId||'')];
+        targetId=args.novelId||binding?.activeNovelId||binding?.novelId;
+        if(!targetId||!Object.hasOwn(state.novels,targetId))fail('NOVEL_REQUIRED','请指定有效作品');
+        if(state.novels[targetId].archived)fail('NOVEL_RECYCLED','作品已在回收站');
+      }
+    },
     requestId: args.requestId,
-    signature: () => hash(JSON.stringify({ action, args, actor: source(actor) })),
+    signature: () => batch?batchSignature({action,args:{...args,novelId:targetId},actor:source(actor)}):hash(JSON.stringify({ action, args, actor: source(actor) })),
     prepare: async (state: Workspace) => {
       const binding = state.bindings[hash(actor.sessionId || '')];
       const novelId: string | undefined = args.novelId || binding?.activeNovelId || binding?.novelId;
       const novel = novelId && state.novels[novelId];
+      let attachments: Map<string, string | null> | undefined;
       if (
         novelId &&
         novel &&
-        (action.startsWith('planning.') || action === 'novel.export') &&
+        (action.startsWith('planning.') || batch?.some(i=>i.action==='planning.apply') || action === 'novel.export') &&
         novel.plan &&
         !novel.planning
       ) {
         await host.hydrateNovel(state, novelId);
-        await host.preserveLegacyPlan(novelId, novel);
+        attachments = await host.collectLegacyPlanBackup(novelId, novel);
       }
-      return novelId;
+      return {novelId, attachments};
     },
-    apply: async (state: Workspace, novelId: string | undefined) => {
-      const beforeNovel =
-        tracksActivity(action) && novelId && state.novels[novelId] ? clone(state.novels[novelId]) : null;
-      const beforeProse = tracksProse(action) ? manuscriptProgress(state, novelId).words : undefined;
-      const result = await host.execute(state, action, args, actor);
-      recordActivity(
-        state,
-        action,
-        { ...args, novelId: novelId || args.novelId },
-        actor,
-        beforeNovel,
-        result,
-        beforeProse,
-      );
+    apply: async (state: Workspace, {novelId, attachments}: {novelId?:string; attachments?: Map<string, string | null>}) => {
+      const result = await executeTrackedOperation(state, novelId, action, args, actor,
+        () => host.execute(state, action, args, actor));
       return {
-        result,
+        result, attachments,
         novelId: ['novel.create', 'novel.import'].includes(action) ? (result as { id: string }).id : novelId,
       };
     },

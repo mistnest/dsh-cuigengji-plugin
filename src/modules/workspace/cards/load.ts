@@ -12,8 +12,14 @@ export async function loadCardImages(action: string, args: Row, read: ImageReads
   }
 }
 
-export async function loadCanvasImages(action: string, args: Row, read: Pick<ImageReads, 'imageIndex' | 'imageGallery'>) {
-  if (['planning.layout', 'planning.layout.get', 'graph.arrange', 'graph.layout.get'].includes(action)) {
+export async function loadCanvasImages(action: string, args: Row, read: Pick<ImageReads, 'imageIndex' | 'imageGallery'>, agent = false) {
+  const placing = agent && (
+    (action === 'graph.create' && args.position === undefined) ||
+    (['graph.continue','planning.continue'].includes(action) && args.value?.position === undefined) ||
+    (action === 'planning.apply' && Array.isArray(args.operations) &&
+      args.operations.some(op => (op?.op ?? op?.action) === 'node.create' && op.value?.position === undefined))
+  );
+  if (placing || ['planning.layout', 'planning.layout.get', 'graph.arrange', 'graph.layout.get'].includes(action)) {
     await read.imageIndex();
   }
   if (action === 'graph.duplicate') {

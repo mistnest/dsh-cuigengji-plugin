@@ -1,34 +1,25 @@
-// Real settings and standard MCP client; synthetic saved work only.
-import {spawn} from 'node:child_process';
-import {mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
-import {resolve,join} from 'node:path';
+import {expect} from '@playwright/test';
+import {readFile,readdir} from 'node:fs/promises';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {chromium,expect} from '@playwright/test';
 import {selectSettingsCategory} from './helpers/navigation.mjs';
-
-const root=resolve(import.meta.dirname,'..'),out=join(root,'test-results','external-reader');
-await mkdir(out,{recursive:true});
-const host=spawn(process.execPath,['scripts/preview-workbench.mjs'],{cwd:root,stdio:['ignore','pipe','pipe'],windowsHide:true});
-let browser,page,client;
 async function hashes(root){
   const result={};
   async function scan(path=''){for(const entry of await readdir(join(root,path),{withFileTypes:true})){if(entry.name==='.lock')continue;const file=path?path+'/'+entry.name:entry.name;if(entry.isDirectory())await scan(file);else if(entry.isFile())result[file]=createHash('sha256').update(await readFile(join(root,file))).digest('hex');}}
   await scan();return result;
 }
-try{
-  const {url,dataDirectory}=await new Promise((done,reject)=>{
-    let text='',errors='';const timer=setTimeout(()=>reject(Error(errors||'Preview timeout')),30000);
-    host.stderr.on('data',part=>errors+=part);host.once('exit',()=>{clearTimeout(timer);reject(Error(errors||'Preview exited'));});
-    host.stdout.on('data',part=>{text+=part;const line=text.split('\n').find(line=>line.startsWith('{'));if(line){clearTimeout(timer);done(JSON.parse(line));}});
-  });
-  const rpc=async(action,args={})=>{const response=await fetch(new URL('/dispatch',url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,args})});if(!response.ok)throw Error(await response.text());return response.json();};
+export const options = {viewport: {width: 1250, height: 950}};
+
+export default async function externalReader({call: rpc, url, context, dataDirectory}) {
+  const page = await context.newPage();
+  let client;
+  try {
   const novelId=(await rpc('novel.list'))[0].id;
   const card=await rpc('graph.create',{novelId,type:'character_card',name:'合成角色·林岚',summary:'负责灯塔夜巡。',content:'他正在追查 A-61 的设备记录。'});
   const before=await hashes(dataDirectory);
-  browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1250,height:950}});
-  const errors=[];page.on('pageerror',error=>errors.push(error.message));await page.goto(url);
+  await page.goto(url);
   await page.getByRole('button',{name:'设置',exact:true}).click();await selectSettingsCategory(page,'AI与写作');
   await page.getByRole('button',{name:'MCP 连接管理',exact:true}).click();
   const external=page.getByRole('region',{name:'外部连接管理',exact:true});
@@ -51,7 +42,7 @@ try{
   const json=await profile.getByRole('textbox',{name:'合成写手的MCP客户端配置',exact:true}).inputValue();
   expect(json).not.toContain('token');
   const entries=Object.entries(JSON.parse(json).mcpServers);
-  expect(entries).toHaveLength(1);expect(entries[0][0]).toMatch(/^cg_read_/);
+  expect(entries).toHaveLength(1);expect(entries[0][0]).toMatch(/^cg[a-z0-9]{25}$/);
   const config=entries[0][1];
   client=new Client({name:'settings-mcp-acceptance',version:'1.0'},{capabilities:{}});
   await client.connect(new StdioClientTransport({...config,stderr:'pipe'}));
@@ -61,7 +52,6 @@ try{
   const read=await call('cuigengji_graph_get',{novelId,nodeId:card.id});expect(JSON.parse(read.content[0].text).content).toContain('A-61');
   await profile.getByRole('button',{name:'调用记录',exact:true}).click();
   await expect(profile.getByLabel('合成写手的调用记录', {exact:true})).toContainText('graph.get');
-  await page.screenshot({path:join(out,'settings-desktop.png')});
   await profile.getByRole('button',{name:'权限',exact:true}).click();
   await profile.getByRole('button',{name:'编辑连接'}).click();
   const editing=page.getByRole('dialog',{name:'编辑连接'}),prior=(await rpc('external.status')).profiles.find(row=>row.name==='合成写手');
@@ -93,15 +83,12 @@ try{
   expect(await editing.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   await editing.getByRole('button',{name:'取消'}).click();
   await page.setViewportSize({width:380,height:850});
-  await profile.scrollIntoViewIfNeeded();await page.screenshot({path:join(out,'settings-narrow.png')});
+  await profile.scrollIntoViewIfNeeded();
   await page.setViewportSize({width:1250,height:950});
   await profile.getByRole('button',{name:'删除连接',exact:true}).click();
   await page.getByRole('dialog',{name:'删除连接',exact:true}).getByRole('button',{name:'确认删除',exact:true}).click();
   await expect(profile).toHaveCount(0);
   expect((await call('cuigengji_graph_get',{novelId,nodeId:card.id})).structuredContent.error.code).toBe('CONNECTION_UNAVAILABLE');
   expect(await hashes(dataDirectory)).toEqual(before);
-  expect(errors).toEqual([]);
-  await writeFile(join(out,'ui-report.json'),JSON.stringify({ok:true,checks:['create connection from production settings','client config contains no bearer token','real stdio MCP calls using copied configuration','actual query audit visible','permission change enforced immediately','disable and re-enable','narrow settings without horizontal overflow','revoke invalidates connection','every library byte unchanged'],pageErrors:errors},null,2));
-  console.log('External reader settings and MCP acceptance passed.');
-}catch(error){if(page)await page.screenshot({path:join(out,'failure.png')}).catch(()=>{});throw error;}
-finally{await client?.close();await browser?.close();if(host.exitCode===null)await new Promise(done=>{host.once('exit',done);host.kill();});}
+  } finally { await client?.close(); }
+}

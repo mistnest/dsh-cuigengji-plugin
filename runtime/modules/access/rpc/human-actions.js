@@ -16,13 +16,24 @@ function createHumanDispatcher(ctx, services) {
   const { dispatch, workData, transfer, maintenance, desktopPet, libraries, usage, external } = services;
   const ensureReady = () => maintenance?.ensureReady();
   const dispatchRpc = async (payload, signal, admitted = false, rpcId) => {
-    if (libraries && !admitted && !String(record(payload) ? payload.action : "").startsWith("library.") && !String(record(payload) ? payload.action : "").startsWith("usage.")) return libraries.use(() => dispatchRpc(payload, signal, true, rpcId)).catch(failure);
+    if (libraries && !admitted && !(record(payload) && payload.action === "standalone.open") && !String(record(payload) ? payload.action : "").startsWith("composer.quote.") && !String(record(payload) ? payload.action : "").startsWith("updates.") && !String(record(payload) ? payload.action : "").startsWith("library.") && !String(record(payload) ? payload.action : "").startsWith("usage.")) return libraries.use(() => dispatchRpc(payload, signal, true, rpcId)).catch(failure);
     try {
       signal.throwIfAborted();
       if (!record(payload) || !HUMAN_ACTIONS.includes(payload.action)) throw invalid("\u65E0\u6548\u7684\u50AC\u66F4\u59EC\u64CD\u4F5C");
       const { action, args: input = {}, sessionId } = payload;
       const args = record(input) ? { ...input } : input;
       if (!record(args)) throw invalid("args \u5FC5\u987B\u662F\u5BF9\u8C61");
+      if (action.startsWith("updates.")) {
+        if (!services.updates) throw invalid("\u5F53\u524D\u5BBF\u4E3B\u6682\u4E0D\u652F\u6301\u8F6F\u4EF6\u66F4\u65B0");
+        return { ok: true, value: await services.updates.dispatch(action, args) };
+      }
+      if (action.startsWith("composer.quote.")) {
+        if (!services.composerQuotes) throw invalid("\u5F53\u524D\u5BBF\u4E3B\u6682\u4E0D\u652F\u6301\u8DE8\u7A97\u53E3\u5F15\u7528");
+        if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 512) throw Object.assign(new Error("\u8BF7\u9009\u62E9\u4E00\u4E2A DSH \u4F1A\u8BDD"), { code: "SESSION_REQUIRED" });
+        if (action === "composer.quote.push") return { ok: true, value: services.composerQuotes.push(sessionId, args) };
+        if (action === "composer.quote.pull") return { ok: true, value: await services.composerQuotes.pull(sessionId, typeof args.waitMs === "number" ? args.waitMs : 15e3, signal) };
+        throw invalid("\u65E0\u6548\u7684\u5F15\u7528\u64CD\u4F5C");
+      }
       if (action.startsWith("usage.")) {
         if (!usage) throw invalid("\u8BB0\u8D26\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
         delete args.__libraryRoot;
@@ -44,15 +55,28 @@ function createHumanDispatcher(ctx, services) {
       if (sessionId !== void 0 && (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 512)) {
         throw invalid("sessionId \u5FC5\u987B\u662F\u6709\u6548\u7684\u4F1A\u8BDD\u6807\u8BC6");
       }
-      if (!action.startsWith("library.") && !action.startsWith("transfer.") && !["activity.today", "activity.stats", "pet.desktop", "novel.list", "novel.create", "novel.import", "legacy.preview", "settings.get", "historyPolicy.set", "context.readTrace", "maintenance.status", "maintenance.verify", "workspace.status", "workspace.export", "workspace.preview", "workspace.import"].includes(action) && !sessionId) {
+      if (!action.startsWith("library.") && !action.startsWith("transfer.") && !["activity.today", "activity.stats", "pet.desktop", "novel.list", "novel.create", "novel.import", "legacy.preview", "settings.get", "historyPolicy.set", "maintenance.status", "maintenance.verify", "workspace.status", "workspace.export", "workspace.preview", "workspace.import"].includes(action) && !sessionId) {
         throw Object.assign(new Error("\u8BF7\u9009\u62E9\u4E00\u4E2A DSH \u4F1A\u8BDD"), { code: "SESSION_REQUIRED" });
       }
       if (rpcId && services.exportResponse && ["workspace.export", "novel.export", "transfer.export"].includes(action)) {
         await ensureReady();
         return { ok: true, value: await services.exportResponse(services.dataRoot, action, args, { kind: "human", sessionId }, rpcId, signal) };
       }
+      if (action === "standalone.open") {
+        if (!services.openStandalone || !sessionId) throw invalid("\u5F53\u524D\u5BBF\u4E3B\u6682\u4E0D\u652F\u6301\u72EC\u7ACB\u7A97\u53E3");
+        const epoch = libraries?.libraryEpoch;
+        const check = async () => {
+          signal.throwIfAborted();
+          if (libraries?.libraryEpoch !== epoch) throw new Error("\u4F5C\u54C1\u5E93\u5DF2\u5207\u6362\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u72EC\u7ACB\u7A97\u53E3");
+        };
+        if (libraries) await libraries.use(check);
+        await services.openStandalone(sessionId, { ...args, libraryEpoch: epoch }, signal);
+        if (libraries) await libraries.use(check);
+        else signal.throwIfAborted();
+        return { ok: true, value: { opened: true } };
+      }
       if (action === "settings.get") {
-        return { ok: true, value: { dataRoot: services.dataRoot, historyPolicy: await readHistoryPolicy(services.dataRoot), libraryEpoch: libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies["@deepseek-ai/dsh-tools"] } };
+        return { ok: true, value: { standaloneAvailable: !!services.openStandalone, dataRoot: services.dataRoot, historyPolicy: await readHistoryPolicy(services.dataRoot), libraryEpoch: libraries?.libraryEpoch, pluginVersion: manifest.version, supportedDsh: manifest.peerDependencies["@deepseek-ai/dsh-tools"] } };
       }
       if (action.startsWith("library.")) {
         if (!libraries) throw invalid("\u4F5C\u54C1\u5E93\u7BA1\u7406\u670D\u52A1\u672A\u521D\u59CB\u5316");

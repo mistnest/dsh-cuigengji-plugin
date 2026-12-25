@@ -6,7 +6,7 @@ import {errorInfo} from '../../../platform/errors.ts';
 interface PromptStore extends WorkspaceDispatcher {
   readSessionPrompt?(
     sessionId: string,
-  ): Promise<{ binding: { novelId?: string } | null; guidanceEnabled: boolean; preset: { enabled?: boolean; content?: string } | null }>;
+  ): Promise<{ binding: { novelId?: string } | null; guidanceEnabled: boolean; preset: { enabled?: boolean; content?: string; compiled?: string } | null }>;
 }
 
 interface PromptOptions {
@@ -14,13 +14,13 @@ interface PromptOptions {
   resolveBinding?(id: string): Promise<{novelId?: string} | null>;
   readPromptState?(
     id: string,
-  ): Promise<{ binding: { novelId?: string } | null; guidanceEnabled: boolean; preset: { enabled?: boolean; content?: string } | null }>;
+  ): Promise<{ binding: { novelId?: string } | null; guidanceEnabled: boolean; preset: { enabled?: boolean; content?: string; compiled?: string } | null }>;
   use?<T>(read: () => Promise<T>): Promise<T>;
 }
 import { persona } from './skills.ts';
 
 const PERSONA_NAME = 'cuigengji:writing';
-const OWN_NAMES = new Set([PERSONA_NAME, 'cuigengji:handoff', 'cuigengji:preset', 'cuigengji:novel']);
+const OWN_NAMES = new Set([PERSONA_NAME, 'cuigengji:creative-memory', 'cuigengji:handoff', 'cuigengji:preset', 'cuigengji:novel']);
 
 export function registerPrompt(ctx: Context, { store, resolveBinding, readPromptState, use = fn=>fn() }: PromptOptions = {}) {
   const combinedReader = readPromptState ?? (!resolveBinding && store?.readSessionPrompt ? (id: string) => store.readSessionPrompt!(id) : undefined);
@@ -28,7 +28,8 @@ export function registerPrompt(ctx: Context, { store, resolveBinding, readPrompt
   // content stays on demand; omit changing metadata to keep this text stable.
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const result = await next();
-    if (!context.agent?.id) return result;
+    // Complete presets (such as DSH 0.3.0-rc.3+ Chat mode) replace the prompt and exclude plugin tools.
+    if (!context.agent?.id || result.sections.some(section => section.complete)) return result;
     context.signal?.throwIfAborted();
     const actor = { kind: 'agent', sessionId: String(context.agent.id) };
 
@@ -38,7 +39,8 @@ export function registerPrompt(ctx: Context, { store, resolveBinding, readPrompt
       const sections = result.sections.filter(entry => !OWN_NAMES.has(entry.name));
       const sources = [
         { name: PERSONA_NAME, order: 10300, text: writing ? persona : '', retirement: '本会话已关闭催更姬写作指引。' },
-        { name: 'cuigengji:preset', order: 10301, text: presetText, retirement: '先前的作品预设不再适用。' },
+        { name: 'cuigengji:creative-memory', order: 10301, text: presetText, retirement: '先前的作品创作记忆已撤回，不再适用。' },
+        { name: 'cuigengji:preset', order: 10302, text: '', retirement: '先前的作品预设不再适用。' },
       ];
       for (const {name, order, text, retirement} of sources) {
         if (text) sections.push({name, order, text, interpolate: false});
@@ -53,7 +55,7 @@ export function registerPrompt(ctx: Context, { store, resolveBinding, readPrompt
           const state=await combinedReader(actor.sessionId);
           if(!state.guidanceEnabled)return present();
           context.signal?.throwIfAborted();
-          return present(true,state.preset?.enabled && state.preset.content ? `作者的写作要求：\n${state.preset.content}` : '');
+          return present(true,state.preset?.enabled && state.preset.content ? state.preset.compiled ?? `作者的写作要求：\n${state.preset.content}` : '');
         }
         const binding=store && await (resolveBinding?resolveBinding(actor.sessionId):store.dispatch('binding.get',{},actor));
         const guidance=store && await store.dispatch('guidance.get',{},actor);

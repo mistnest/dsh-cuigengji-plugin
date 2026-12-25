@@ -34,7 +34,7 @@ const modules = Object.freeze({
   variables: module('variables', '可选剧情变量与状态维护'),
   revise: module('revise', '审阅与修订规则'),
 });
-const sections = new Set([...Object.keys(modules), 'preset', 'all']);
+const sections = new Set([...Object.keys(modules), 'creativeMemory','preset','all']);
 
 /** Return stable, model-readable guidance without injecting it into every turn. */
 export async function readGuidance({
@@ -52,7 +52,7 @@ export async function readGuidance({
   const selected =
     section === 'all'
       ? Object.values(modules)
-      : section === 'preset'
+      : section === 'preset' || section === 'creativeMemory'
         ? []
         : [modules[section as keyof typeof modules]];
   let preset = null;
@@ -72,6 +72,7 @@ export async function readGuidance({
     section,
     novelId: target,
     modules: selected,
+    ...(target&&(section==='all'||section==='creativeMemory')?{effectiveMemory:await store.dispatch('creativeMemory.read',{novelId:target,view:'effective'},actor)}:{}),
     ...(preset ? { preset } : {}),
     usage:
       '按需读取对应的规则模块即可，已读模块在同一会话内可直接复用；参考示例相对各模块的 resourceBase 读取。',

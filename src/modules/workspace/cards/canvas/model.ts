@@ -3,7 +3,7 @@ export const CARD_WIDTH=248, CARD_HEIGHT=168, PORT_Y=36;
 export const FOLDED_WIDTH=248, FOLDED_HEIGHT=112;
 export interface CanvasObject {id:string;position?:Point|null;width?:number;height?:number;kind?:string;members?:string[];folded?:boolean;folder?:boolean;groupId?:string|null}
 export interface CanvasEdge {id?:string;from:string;to:string;type?:string}
-export interface LayoutPoint extends Point {width?:number;height?:number}
+export interface LayoutPoint extends Point {resetSize?:boolean;width?:number;height?:number}
 export interface Box extends Point {id:string;width:number;height:number}
 export type AnchorSide='left'|'right'|'top'|'bottom';
 export const anchorVector:Record<AnchorSide,Point>={left:{x:-1,y:0},right:{x:1,y:0},top:{x:0,y:-1},bottom:{x:0,y:1}};

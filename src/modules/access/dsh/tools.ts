@@ -50,9 +50,9 @@ export function registerTools(ctx: Context, {libraries, dispatch, guidanceDispat
   }
   ctx.tools.register(defineTool({
     name: 'cuigengji_guidance',
-    description: '按需读取催更姬写作指引，使用 {section,args?}，与内容工具的 {action,args} 不同。关闭持续指引后仍可用：core 是基础规则，project/write/plan/memory/revise 是对应规范，variables 是可选剧情变量规范，preset 是当前作品预设，all 返回全部规则与预设。未选作品仍返回基础规则，并注明预设不可用；参考文件相对返回的 resourceBase 读取。',
+    description: '按需读取催更姬写作指引，使用 {section,args?}，与内容工具的 {action,args} 不同。关闭持续指引后仍可用：core 是基础规则，project/write/plan/memory/revise 是对应规范，variables 是可选剧情变量规范，creativeMemory 是当前生效记忆，preset 是旧版存档，all 返回全部规则与预设。未选作品仍返回基础规则，并注明预设不可用；参考文件相对返回的 resourceBase 读取。',
     parameters: {
-      section: { type: 'string', enum: ['core','project','write','plan','memory','revise','variables','preset','all'], required: true },
+      section: { type: 'string', enum: ['core','project','write','plan','memory','revise','variables','creativeMemory','preset','all'], required: true },
       args: { type: 'object', additionalProperties: true, description: '可选 novelId；不传则使用本会话当前作品。' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },

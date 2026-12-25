@@ -1,22 +1,20 @@
 import { HostRuns } from "../../library/transactions/run-occupancy.js";
-import { readTraces } from "../../library/records/read-traces.js";
 import { errorInfo } from "../../../platform/errors.js";
 import { isReadAction } from "../catalog/actions.js";
 import { novelLifecycleActions, recyclesNovel } from "../../workspace/novels/lifecycle.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 const sessionKey = (id) => createHash("sha256").update(id || "").digest("hex");
 function createSessionPolicy({ store, audit, ready = async () => void 0, invalidate, use = (fn) => fn(), chatReady = async () => {
   await ready();
   return true;
 } }) {
-  const active = /* @__PURE__ */ new Map();
-  const readRoundKey = (id) => active.get(id);
+  const active = /* @__PURE__ */ new Set();
   const workingBooks = /* @__PURE__ */ new Map();
   let host = new HostRuns();
   const runs = /* @__PURE__ */ new Map();
   const pendingEnds = /* @__PURE__ */ new Set();
   function running(id) {
-    if (!active.has(id)) active.set(id, randomUUID());
+    active.add(id);
     const previous = runs.get(id);
     if (previous && previous.intent.root !== store.root && !previous.admitted && !previous.pending) {
       host.end(previous.intent);
@@ -121,7 +119,6 @@ function createSessionPolicy({ store, audit, ready = async () => void 0, invalid
     throw new Error("\u6B64\u64CD\u4F5C\u9700\u8981\u76EE\u6807\u4F5C\u54C1\uFF1B\u8BF7\u63D0\u4F9B novelId\uFF0C\u6216\u5148\u7528 novel.list \u548C novel.focus \u9009\u62E9\u5F53\u524D\u4F5C\u54C1");
   };
   async function dispatch(action, args = {}, actor = { kind: "agent" }) {
-    const roundKey = actor.kind === "agent" ? readRoundKey(actor.sessionId) : void 0;
     if (actor.kind === "agent" && typeof args?.novelId === "string") runs.get(actor.sessionId)?.intent.pendingBooks.add(args.novelId);
     await ready();
     if (action === "binding.set" && active.has(actor.sessionId)) throw new Error("\u4F1A\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u505C\u6B62\u540E\u5207\u6362\u5C0F\u8BF4\u6216\u7AE0\u8282");
@@ -133,6 +130,7 @@ function createSessionPolicy({ store, audit, ready = async () => void 0, invalid
       if (actor.sessionId) await admit(actor.sessionId, action === "novel.focus" ? void 0 : args.novelId);
     }
     const purgesWorks = action === "cleanup.apply" && args.scope === "novel-trash";
+    if (pendingEnds.size && (purgesWorks || recyclesNovel(action, args))) await Promise.all(pendingEnds);
     const guard = action === "binding.set" || recyclesNovel(action, args) || purgesWorks ? (state) => {
       if (action === "binding.set" && active.has(actor.sessionId)) throw new Error("\u4F1A\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u505C\u6B62\u540E\u5207\u6362\u5C0F\u8BF4\u6216\u7AE0\u8282");
       if (recyclesNovel(action, args) || purgesWorks) {
@@ -150,6 +148,7 @@ function createSessionPolicy({ store, audit, ready = async () => void 0, invalid
         sessionId: actor.sessionId || null,
         novelId: action === "novel.create" ? entity?.id : args.novelId || entity?.novelId,
         ...action === "graph.updateMany" && Array.isArray(entity?.items) ? { edits: entity.items.map(({ id, revision, changed }) => ({ id, revision, changed })) } : {},
+        ...action === "context.commitBatch" && Array.isArray(entity?.items) ? { edits: entity.items.map(({ action: action2, id, revision }) => ({ action: action2, id, revision })) } : {},
         entityId: entity?.id,
         entityTitle: entity?.title || entity?.name,
         revision: entity?.revision,
@@ -165,8 +164,6 @@ function createSessionPolicy({ store, audit, ready = async () => void 0, invalid
       const run = runs.get(actor.sessionId);
       if (run && target && !run.intent.targetBooks.includes(target)) run.intent.targetBooks.push(target);
     }
-    if (!command && actor.kind === "agent" && store.root)
-      readTraces(store.root).record(action, args.novelId, "DSH \u5BF9\u8BDD", actor.sessionId, result, void 0, roundKey);
     if (command && !atomic) await audit?.(actor.sessionId, record(result));
     return result;
   }
@@ -215,7 +212,7 @@ function createSessionPolicy({ store, audit, ready = async () => void 0, invalid
       }
     });
   }
-  return { dispatch, resolveBinding, readRoundKey, readPromptState: async (id) => {
+  return { dispatch, resolveBinding, readPromptState: async (id) => {
     try {
       return await readPromptState(id);
     } catch (error) {

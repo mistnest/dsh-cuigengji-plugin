@@ -3,14 +3,18 @@ export const categories=[
   {id:'editor',title:'编辑与外观',description:'调整正文字号、行距与画布操作习惯。',icon:'typography'},
   {id:'writing',title:'AI与写作',description:'管理对话接入、本书辅助功能与外部客户端授权。',icon:'pen'},
   {id:'pet',title:'桌宠与记录',description:'设置桌面陪伴形象，查看字数统计与模型用量。',icon:'companion'},
-  {id:'data',title:'数据与存储',description:'导入导出作品，或更换本地作品库目录。',icon:'database'},
+  {id:'data',title:'数据与存储',description:'管理自动保存、历史版本上限、导入导出与作品库目录。',icon:'database'},
+  {id:'updates',title:'软件更新',description:'查看催更姬的新版本与更新说明。',icon:'download'},
 ] as const satisfies readonly {id:string;title:string;description:string;icon:IconName}[];
 export type SettingsCategory=typeof categories[number]['id'];
 export const settingsItems={
+  updates:{category:'updates',title:'软件更新',keywords:'版本 升级 镜像 检查 自动 更新日志'},
   font:{category:'editor',title:'正文字号',keywords:'字体 大小 阅读 编辑 显示'},
   leading:{category:'editor',title:'正文行距',keywords:'行高 段落 行间距 紧凑 宽松 阅读'},
   lineNumbers:{category:'editor',title:'显示段落行号',keywords:'正文 段落 行号 定位 跳转 章节 实际换行 Ctrl G'},
   directory:{category:'editor',title:'默认展开正文目录',keywords:'章节 侧栏 收起 首次打开'},
+  'autosave-mode':{category:'data',title:'正文自动保存',keywords:'自动 保存 落盘 性能 卡顿 手动 切换 离开 正文 延迟'},
+  'autosave-delay':{category:'data',title:'停顿保存延迟',keywords:'自动保存 自动 保存 延迟 间隔 时间 秒 频率 卡顿 性能'},
   motion:{category:'editor',title:'界面动画',keywords:'动画 动效 界面 动态 减少 过渡 减弱 系统 外观'},
   'canvas-links':{category:'editor',title:'画布连线样式',keywords:'规划 设定 关系 经典 曲线 整理 圆角 分支 汇合 导出 图片'},
   'canvas-scroll':{category:'editor',title:'画布滚轮动作',keywords:'画布滚动操作 规划 设定 触摸板 触控板 鼠标 滚轮 动作 双指 平移 缩放 捏合 手势'},

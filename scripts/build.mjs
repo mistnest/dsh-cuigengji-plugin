@@ -24,7 +24,7 @@ const server = await build({
   entryPoints: serverFiles.map(file => `src/${file}`), outbase:'src', outdir:'runtime',
   platform:'node', format:'esm', target:'node24', bundle:false,
   plugins:[{name:'typescript-imports',setup(builder){builder.onLoad({filter:/\.[jt]s$/},async args=>({
-    contents:(await readFile(args.path,'utf8')).replace(/(from\s*['"]|import\s*['"]|new URL\(\s*['"])(\.[^'"]+)\.ts(['"])/g,'$1$2.js$3'),loader:args.path.endsWith('.ts')?'ts':'js',
+    contents:(await readFile(args.path,'utf8')).replace(/(from\s*['"]|import\s*\(?\s*['"]|new URL\(\s*['"])(\.[^'"]+)\.ts(['"])/g,'$1$2.js$3'),loader:args.path.endsWith('.ts')?'ts':'js',
   }));}}],
 });
 
@@ -38,6 +38,19 @@ const client = await build({
   footer: { js: 'return module.exports;}});' },
 });
 
+const standalone = await build({
+  absWorkingDir:root, write:false, metafile:check,
+  entryPoints:['src/modules/author-ui/workbench/standalone.tsx'], outfile:'lib/standalone.js',
+  bundle:true, platform:'browser', format:'iife', target:'es2022', jsx:'automatic',
+  // Only the loopback app has authenticated image routes. DSH keeps inline assets.
+  plugins:[{name:'standalone-images',setup(builder){
+    builder.onLoad({filter:/[\\/]workbench[\\/]assets[\\/](avatar|haoye)\.png$/},({path})=>({
+      contents:JSON.stringify('/'+path.split(sep).at(-1)),loader:'json',
+    }));
+  }}],
+  loader:{'.png':'dataurl'}, define:{'process.env.NODE_ENV':'"production"'}, minify:true,
+});
+
 const emittedPaths = new Set(server.outputFiles.map(file => resolve(file.path)));
 const forwarders = Object.entries(compatibilityEntries).map(([alias, target]) => {
   assert.ok(emittedPaths.has(resolve(root, 'runtime', target)), 'Missing compatibility target: ' + target);
@@ -49,9 +62,17 @@ const forwarders = Object.entries(compatibilityEntries).map(([alias, target]) =>
   return {path: resolve(root, 'runtime', alias), contents: Buffer.from(lines.join('\n') + '\n')};
 });
 const runtimeOutputs = [...server.outputFiles, ...forwarders];
-const outputs = [...runtimeOutputs, ...client.outputFiles];
+// esbuild indents blank lines in bundled ProseMirror documentation comments.
+// Normalize these in both build and check without touching template literals.
+const clientOutputs = [...client.outputFiles,...standalone.outputFiles].map(file => ({
+  path: file.path,
+  contents: Buffer.from(file.text.replace(/^[ \t]*\/\*\*[\s\S]*?\*\//gm, comment => comment.replace(/^[ \t]+$/gm, ''))),
+}));
+const outputs = [...runtimeOutputs, ...clientOutputs];
 if (check) {
   checkModuleBoundaries(server.metafile, client.metafile);
+  checkModuleBoundaries(server.metafile, standalone.metafile);
+  assert.ok(!Object.keys(standalone.metafile.inputs).some(path => path.includes('@deepseek-ai/')), 'Standalone must be host-independent');
   for (const output of outputs) {
     const current = await readFile(output.path).catch(() => null);
     assert.ok(current && current.equals(Buffer.from(output.contents)), `Generated file is missing or stale: ${relative(root, output.path)}. Run npm run build and commit the outputs.`);

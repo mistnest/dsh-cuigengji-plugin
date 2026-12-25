@@ -1,14 +1,13 @@
 import type {Point} from '../../../../workspace/planning/types.ts';
 export type SettingStatus = 'active' | 'stale' | 'unconfirmed' | 'retired';
 export type SettingFactType = 'fact' | 'belief' | 'misunderstanding' | 'unconfirmed' | 'plan';
-export interface SettingIndex {id:string;revision:number;name:string;summary:string;type:'character_card'|'world_entry'|'world_book';groupId?:string|null;pageId?:string|null;position?:Point|null}
+export interface SettingIndex {status?:SettingStatus;aliases?:string[];id:string;revision:number;name:string;summary:string;type:'character_card'|'world_entry'|'world_book';groupId?:string|null;pageId?:string|null;position?:Point|null}
 export interface SettingDocument extends SettingIndex {
   content:string;
   updatedAt?:string;
   deleted?:boolean;
-  aliases?:string[];
+  sourceWarnings?:Array<{chapterId:string;savedRevision:number;currentRevision?:number;reason:"changed"|"missing"|"deleted"}>;
   storyTime?:string;
-  status?:SettingStatus;
   factType?:SettingFactType;
   knownBy?:string[];
   sources?:{chapterId:string;revision:number}[];
@@ -23,8 +22,8 @@ export const settingFactNames:Record<SettingFactType,string>={
   plan:'后续设定',
 };
 export const settingStatusNames:Record<SettingStatus,string>={
-  active:'生效中',
-  stale:'待核对更新',
-  unconfirmed:'待确认',
+  active:'正常生效',
+  stale:'待核对',
+  unconfirmed:'待定草稿',
   retired:'已停用',
 };

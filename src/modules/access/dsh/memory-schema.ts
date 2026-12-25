@@ -10,6 +10,8 @@ const singleCardArgsSchema = {
   type:'object',additionalProperties:true,
   description:'默认使用本会话当前作品；显式 novelId 仅指定本次操作。设定用文件夹组织，不另建画布页。graph.* 直接使用这些字段；DSH cuigengji_memory 用 {action,args} 包装。',
   properties:{
+    width:{oneOf:[{type:'number',minimum:280,maximum:4000},{type:'null'}],description:'手动文件夹宽度，null 恢复自适应'},
+    height:{oneOf:[{type:'number',minimum:176,maximum:4000},{type:'null'}],description:'手动文件夹高度，null 恢复自适应'},
     ...imageArgsProperties,
     novelId:{type:'string',description:'本次目标作品 ID，不改变会话焦点；可以在未选择当前作品时使用'},
     nodeId:{type:'string',description:'graph.get/update/delete/history/restore/continue 的设定 ID'},
@@ -27,7 +29,7 @@ const singleCardArgsSchema = {
       oldText:{type:'string',description:'刚读取的原始 content 中唯一匹配的非空原文，必要时多带上下文'},
       newText:{type:'string',description:'替换后的文字；空字符串删除这段描述，保留整张卡'},
     },required:['oldText','newText'],description:'graph.update 的局部替换；按字面匹配，不执行正则。可同时更新 summary 等字段；原文不存在或重复时报 PATCH_CONFLICT'},
-    status:{type:'string',enum:['active','stale','unconfirmed','retired'],description:'资源或关系状态；retired 仍可检索，作者要求删除整卡用 graph.delete'},
+    status:{type:'string',enum:['active','stale','unconfirmed','retired'],description:'状态由作者维护，正文变化不自动失效，stale 兼容旧资料；retired 仍可检索，作者要求删除整卡用 graph.delete'},
     factType:{type:'string',enum:['fact','belief','misunderstanding','unconfirmed','plan']},
     storyTime:{type:'string',description:'设定适用的故事阶段'},
     aliases:{type:'array',items:{type:'string'},description:'别名，更新时整体替换'},

@@ -4,10 +4,9 @@ import { join, resolve } from "node:path";
 import { AtomicStore } from "../../../platform/files/atomic-store.js";
 import { parseJsonFile } from "../../../platform/files/json-file.js";
 import { QUERY_CAPABILITIES, READER_MODULES, queryAllowed } from "../../workspace/queries/catalog.js";
-import { readTraces } from "../../library/records/read-traces.js";
 import { errorInfo } from "../../../platform/errors.js";
 import { grantLevels, parseLevels } from "./permissions.js";
-import { grantWrites } from "./writes.js";
+import { writesFor } from "./writes.js";
 function fail(code, message) {
   throw Object.assign(new Error(message), { code });
 }
@@ -104,8 +103,8 @@ class ExternalAccess {
   }
   presentation(profile) {
     const file = this.connectionFile(profile.id), environment = this.options.environment || {};
-    const suffix = Buffer.from(profile.id.replaceAll("-", ""), "hex").toString("base64url");
-    const serverName = "cg_read_" + suffix;
+    const suffix = BigInt("0x" + profile.id.replaceAll("-", "")).toString(36).padStart(25, "0");
+    const serverName = "cg" + suffix;
     const server = {
       command: this.options.command || process.execPath,
       args: [this.options.connectorPath, "--connection", file],
@@ -144,8 +143,9 @@ class ExternalAccess {
     if (typeof args.name !== "string" || !args.name.trim() || args.name.length > 100) fail("INVALID_INPUT", "\u8BF7\u586B\u5199\u8FDE\u63A5\u540D\u79F0\uFF08\u6700\u591A 100 \u5B57\u7B26\uFF09");
     if (args.permissions !== void 0 && args.modules !== void 0) fail("INVALID_INPUT", "permissions \u548C\u65E7\u7248 modules \u53EA\u80FD\u63D0\u4F9B\u4E00\u9879");
     if (args.permissions !== void 0 && args.novelIds === void 0) fail("INVALID_INPUT", "\u8BF7\u63D0\u4F9B novelIds\uFF1B\u53EA\u6709\u9009\u62E9\u6574\u4E2A\u5E93\u65F6\u624D\u4F20 null");
-    const access = args.permissions !== void 0 ? parseLevels(args.permissions, grantLevels([])) : { modules: args.modules ?? [...READER_MODULES], writableModules: [] };
+    const access = args.permissions !== void 0 ? parseLevels(args.permissions, grantLevels([])) : { modules: args.modules ?? READER_MODULES.filter((m) => m !== "annotations"), writableModules: [] };
     if (!validModules(access.modules)) fail("INVALID_INPUT", "\u67E5\u8BE2\u6A21\u5757\u65E0\u6548");
+    if (access.modules.includes("annotations") && !access.modules.includes("manuscript")) fail("INVALID_INPUT", "\u8BFB\u53D6\u6279\u6CE8\u9700\u8981\u6B63\u6587\u8BFB\u6743\u9650");
     return this.configured(async (config) => {
       const libraryRoot = resolve(this.libraries.current.store.root);
       const request = typeof args.requestId === "string" && args.requestId.trim() ? hash(JSON.stringify([issuer, libraryRoot, args.requestId])) : null;
@@ -183,7 +183,7 @@ class ExternalAccess {
       if (args.permissions !== void 0 && args.modules !== void 0) fail("INVALID_INPUT", "permissions \u548C\u65E7\u7248 modules \u53EA\u80FD\u63D0\u4F9B\u4E00\u9879");
       if (args.permissions !== void 0) Object.assign(profile, parseLevels(args.permissions, grantLevels(profile.modules, profile.writableModules)));
       if (args.modules !== void 0) {
-        profile.modules = [...args.modules];
+        profile.modules = args.modules.filter((m) => m !== "annotations" || args.modules.includes("manuscript"));
         profile.writableModules = profile.writableModules?.filter((m) => profile.modules.includes(m));
       }
       if (args.enabled !== void 0) profile.enabled = args.enabled;
@@ -294,7 +294,8 @@ class ExternalAccess {
       ok: item.ok,
       code: item.error?.code
     })) : void 0;
-    const metadata = { ...resources ? { resources } : {}, time: (/* @__PURE__ */ new Date()).toISOString(), actor: "external-agent", profileId: profile.id, ...readerId ? { readerSessionId: readerId } : {}, action: action.slice(0, 120), novelId: identifier(args.novelId), resourceId: identifier(args.chapterId) || identifier(args.nodeId) || identifier(args.edgeId), revision: result?.revision ?? result?.node?.revision ?? result?.sequence, start: result?.start, end: result?.end, returnedChars: typeof result?.content === "string" ? result.content.length : void 0, items: Array.isArray(result?.items) ? result.items.length : void 0, ok: !error, ...error ? { code: errorInfo(error).code } : {}, durationMs: Date.now() - started };
+    const writes = action === "context.commitBatch" && Array.isArray(result?.items) ? result.items.map((row) => ({ action: row.action, id: identifier(row.id), revision: row.revision })) : void 0;
+    const metadata = { ...resources ? { resources } : {}, ...writes ? { writes } : {}, time: (/* @__PURE__ */ new Date()).toISOString(), actor: "external-agent", profileId: profile.id, ...readerId ? { readerSessionId: readerId } : {}, action: action.slice(0, 120), novelId: identifier(args.novelId), resourceId: identifier(args.annotationId) || identifier(args.chapterId) || identifier(args.nodeId) || identifier(args.edgeId), revision: result?.revision ?? result?.node?.revision ?? result?.sequence, start: result?.start, end: result?.end, returnedChars: typeof result?.content === "string" ? result.content.length : void 0, items: Array.isArray(result?.items) ? result.items.length : void 0, ok: !error, ...error ? { code: errorInfo(error).code } : {}, durationMs: Date.now() - started };
     const dir = join(this.options.root, "audit");
     await mkdir(dir, { recursive: true, mode: 448 });
     await appendFile(join(dir, profile.id + ".jsonl"), JSON.stringify(metadata) + "\n", { mode: 384 });
@@ -332,13 +333,6 @@ class ExternalAccess {
       await this.log(profile, reader?.id, action, args, void 0, failure, started);
       throw failure;
     }
-    readTraces(profile.libraryRoot).record(
-      action,
-      result?.novelId || args.novelId,
-      "\u5916\u90E8 MCP \xB7 " + profile.name,
-      reader.id,
-      result
-    );
     return result;
   }
   async write(profile, body) {
@@ -348,8 +342,14 @@ class ExternalAccess {
       result = await this.libraries.use(() => this.configured(async (config) => {
         const live = config.profiles[profile.id];
         if (!live?.enabled || live.tokenHash !== profile.tokenHash) fail("UNAUTHORIZED", "\u8FDE\u63A5\u5DF2\u505C\u7528\u6216\u64A4\u9500");
-        const command = grantWrites.find((c) => c.action === action);
-        if (!command || !live.writableModules?.includes(command.module)) return fail("READ_ONLY", "\u6B64\u8FDE\u63A5\u672A\u5F00\u653E\u8FD9\u9879\u5199\u5165");
+        const allowed = writesFor(live.modules, live.writableModules);
+        const command = allowed.find((c) => c.action === action);
+        if (!command) return fail("READ_ONLY", "\u6B64\u8FDE\u63A5\u672A\u5F00\u653E\u8FD9\u9879\u5199\u5165");
+        if (action === "context.commitBatch") {
+          const items = body.args?.items;
+          if (Array.isArray(items) && items.some((item) => typeof item?.action === "string" && !allowed.some((c) => c.action === item.action && c.action !== "context.commitBatch")))
+            return fail("CAPABILITY_DENIED", "\u6279\u6B21\u5305\u542B\u672A\u6388\u6743\u7684\u64CD\u4F5C\uFF0C\u6574\u6279\u672A\u4FDD\u5B58");
+        }
         if (resolve(live.libraryRoot) !== resolve(this.libraries.current.store.root)) fail("LIBRARY_CHANGED", "\u8BF7\u5207\u56DE\u6B64\u8FDE\u63A5\u6240\u5C5E\u4F5C\u54C1\u5E93");
         const parsed = command.input.safeParse(body.args);
         if (!parsed.success) return fail("INVALID_INPUT", parsed.error.issues.map((i) => i.path.join(".") + " " + i.message).join("\uFF1B"));

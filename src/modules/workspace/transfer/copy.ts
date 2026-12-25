@@ -1,8 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {ensurePlanning} from '../planning/rules/model.ts';
 import {validatePreset} from '../presets/index.ts';
-import {presetMarkdown} from '../presets/markdown.ts';
-import {memoryText} from '../creative-memory/document.ts';
+import {memoryText,memoryItems,saveCollection,resolveEffectiveCreativeMemory} from '../creative-memory/document.ts';
 import type {Collection, PlanningEntity, Change} from '../planning/types.ts';
 import type {Novel, PresetData, ImportOptions} from './types.ts';
 import {copy, fail, newNovel, own} from './model.ts';
@@ -20,27 +19,20 @@ function uniqueName(name: string, items: {name: string}[]) {
 }
 
 export function extractCreativeMemory(source: Novel): string {
-  if (typeof source.creativeMemory === 'string' && source.creativeMemory.trim()) return source.creativeMemory.trim();
-  if (source.preset) {
-    const enabled = presetMarkdown(source.preset.blocks).trim();
-    if (enabled) return enabled;
-    const fallback = source.preset.blocks
-      .filter(b => !b.marker && b.content?.trim())
-      .map(b => '## ' + (b.name || b.identifier).replace(/[\r\n]+/g, ' ') + '\n\n' + b.content)
-      .join('\n\n')
-      .trim();
-    if (fallback) return fallback;
-  }
-  return '';
+  return memoryText(source);
 }
-function mergeCreativeMemory(target: Novel, source: Novel, policy: 'append' | 'replace') {
-  const incoming = extractCreativeMemory(source);
-  if (!incoming) fail('文件中没有可导入的创作记忆或有效提示词内容');
-  const current = memoryText(target).trim();
-  const next = policy === 'replace' || !current ? incoming : `${current}\n\n${incoming}`;
-  const prevRev = target.creativeMemoryRevision ?? (typeof target.creativeMemory === 'string' ? 0 : target.preset?.revision ?? 0);
-  target.creativeMemory = next;
-  target.creativeMemoryRevision = prevRev + 1;
+function mergeCreativeMemory(target:Novel,source:Novel,policy:'append'|'replace'){
+  const incoming=memoryItems(source);
+  if(!incoming.length)fail('文件中没有可导入的创作记忆');
+  const previous=resolveEffectiveCreativeMemory(target);
+  if(previous.projectionConflict)fail('memory.md 存在外部修改，请先核对');
+  const items=policy==='append'?memoryItems(target):[];
+  const used=new Set(items.map(i=>i.id));
+  for(const item of incoming){
+    const id=used.has(item.id)?randomUUID():item.id;
+    items.push({...copy(item),id});used.add(id);
+  }
+  saveCollection(target,items,previous.revision+1);
 }
 
 /** Share/copy never aliases source IDs or treats imported settings as confirmed facts.
@@ -69,6 +61,10 @@ export function copyInto(source: Novel, target: Novel, options: ImportOptions): 
     nextOrders.set(volumeId, order + 1);
     target.chapters[id] = {...copy(c), id, volumeId, order, updatedAt: time,
       versions: c.versions.map(v => ({...copy(v), volumeId: remap(volumeIds, v.volumeId), order, actor: {kind: 'human', sessionId: null}}))};
+  }
+  for(const [oldId,notes] of Object.entries(n.annotations??{})){
+    const chapterId=chapterIds.get(oldId);
+    if(chapterId)(target.annotations??={})[chapterId]=copy(notes);
   }
   const groups = Object.values(n.memoryGroups || {});
   if (groups.length) target.memoryGroups ??= {};
@@ -155,6 +151,7 @@ export function copyWork(source: Novel, options: ImportOptions): Novel {
     return result;
   }
   if (typeof source.creativeMemory === 'string') {
+    if(source.memoryCollection)result.memoryCollection=copy(source.memoryCollection);
     result.creativeMemory = source.creativeMemory;
     result.creativeMemoryRevision = source.creativeMemoryRevision ?? 0;
   }

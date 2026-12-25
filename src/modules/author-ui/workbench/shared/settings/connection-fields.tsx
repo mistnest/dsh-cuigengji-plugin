@@ -22,6 +22,7 @@ export interface Connection {
   clientConfig: unknown;
 }
 const details: Record<ReaderModule, [IconName, string]> = {
+  annotations: ['edit', '批注含正文摘录，需同时开放正文读取。读写可回复和解决批注'],
   manuscript: ['book', '查目录和正文，读写可新建、修改章节'],
   settings: ['world', '查人物、世界和关系，读写可新建、修改设定卡'],
   planning: ['plan', '查画布和情节，读写可新建、修改情节卡'],
@@ -51,7 +52,7 @@ export function PermissionRows({
                 type="button"
                 key={level}
                 aria-pressed={value[m] === level}
-                disabled={disabled}
+                disabled={disabled||(m==='annotations'&&value.manuscript==='none'&&level!=='none')}
                 onClick={() => change(m, level)}
               >
                 {accessLabels[level]}
@@ -117,6 +118,7 @@ export function scopeText(p: Connection, root: string, books: Book[]) {
 }
 
 const shortModuleNames: Record<ReaderModule, string> = {
+  annotations: '批注',
   manuscript: '正文',
   settings: '设定',
   planning: '规划',
@@ -161,6 +163,14 @@ const actionLabels: Record<string, string> = {
   'variables.get': '读取剧情变量',
   'variables.read': '读取剧情变量',
   'context.get': '汇总写作上下文',
+  'context.commitBatch': '跨模块合写',
+  'annotation.list': '查看正文批注',
+  'annotation.get': '读取批注',
+  'annotation.create': '添加批注',
+  'annotation.update': '修改批注',
+  'annotation.reply': '回复批注',
+  'annotation.resolve': '处理批注',
+  'annotation.reanchor': '重新定位批注',
   'context.readMany': '批量读取资料',
   'materials.read': '批量读取资料',
   'batch.read': '批量读取资料',

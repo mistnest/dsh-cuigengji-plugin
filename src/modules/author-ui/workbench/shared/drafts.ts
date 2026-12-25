@@ -78,8 +78,8 @@ export function restoreDraft<T>(storage: DraftStorage, key: string, initial: T):
   } catch {}
   return { base: initial, value: initial };
 }
-export function persistDraft<T>(storage: DraftStorage, key: string, state: Draft<T>) {
-  if (changed(state)) {
+export function persistDraft<T>(storage: DraftStorage, key: string, state: Draft<T>, dirty=changed(state)) {
+  if (dirty) {
     storage.setItem(key, JSON.stringify(state));
   } else {
     const hadScopedDraft = storage.getItem(key) !== null;

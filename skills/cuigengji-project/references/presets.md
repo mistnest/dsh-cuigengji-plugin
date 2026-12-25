@@ -1,3 +1,5 @@
+已采用创作记忆的作品以启用的记忆为准。只在作者明确要求维护旧格式时使用以下工具。旧版 preset.read 的会话快照仅用于兼容，系统自动提供的是下一次请求时的最新有效内容。
+
 # 按作者要求维护预设
 
 调用 `cuigengji_context`，参数为 `{action,args}`；MCP 同时提供 `memory_preset_get/preview/import/update`。所有动作支持目标 `novelId`，省略沿用当前作品。普通写作已自动提供有效预设，不为了写每一章而重复读取结构或改预设。

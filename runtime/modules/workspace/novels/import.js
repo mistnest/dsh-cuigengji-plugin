@@ -1,3 +1,4 @@
+import { validateCollection } from "../creative-memory/document.js";
 import { isDeepStrictEqual } from "node:util";
 import { validateDirectoryOrder } from "../cards/directory/order.js";
 import { validateMemoryGroups } from "../settings/rules/groups.js";
@@ -11,6 +12,7 @@ import {
   withoutSharedCache
 } from "./legacy/legacy.js";
 import { normalizeActivity } from "../activity/activity.js";
+import { validNotes } from "../annotations/model.js";
 import { validateCardImages } from "../cards/images.js";
 import { clone, fail, hash, own, text } from "../operations/records.js";
 import { memoryFields, memoryVersion, nodePosition, settingKinds } from "../settings/records.js";
@@ -72,6 +74,10 @@ function importNovel(state, a) {
     fail("INVALID_BACKUP", "\u521B\u4F5C\u8BB0\u5FC6\u5E94\u4E3A Markdown \u6587\u672C");
   if (own(n, "creativeMemoryRevision") && (!own(n, "creativeMemory") || !Number.isSafeInteger(n.creativeMemoryRevision) || (n.creativeMemoryRevision ?? -1) < 0))
     fail("INVALID_BACKUP", "\u521B\u4F5C\u8BB0\u5FC6\u7248\u672C\u65E0\u6548");
+  if (own(n, "memoryCollection")) {
+    validateCollection(n.memoryCollection);
+    if (typeof n.creativeMemory !== "string" || n.memoryCollection.revision !== n.creativeMemoryRevision) fail("INVALID_BACKUP", "\u521B\u4F5C\u8BB0\u5FC6\u7248\u672C\u4E0D\u4E00\u81F4");
+  }
   validateDirectoryOrder(n.directoryOrder);
   validateMemoryGroups(n);
   if (n.planning) validatePlanning(n.planning, n);
@@ -84,6 +90,8 @@ function importNovel(state, a) {
   validateProgress(n);
   if (n.variables) validateVariables(n.variables);
   validateCardImages(n);
+  if (n.annotations !== void 0 && (!n.annotations || typeof n.annotations !== "object" || Array.isArray(n.annotations) || Object.entries(n.annotations).some(([id, notes]) => !own(n.chapters, id) || !validNotes(notes, n.chapters[id].content))))
+    fail("INVALID_BACKUP", "\u7AE0\u8282\u6279\u6CE8\u65E0\u6548\u6216\u4E0E\u539F\u6587\u4E0D\u7B26");
   if (own(state.novels, n.id)) {
     const comparable = (value) => {
       const copy = clone(withoutSharedCache(value));

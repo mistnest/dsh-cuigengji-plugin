@@ -7,12 +7,15 @@ export const chapterStudioStyles=`
 .cuigengji .chapter-directory-backdrop {position:absolute;inset:0;background:#17203318;}
 .cuigengji .chapter-directory-overlay .directory-drawer {position:absolute;inset:0 auto 0 0;margin:0;width:min(300px,calc(100% - 32px));height:100%;max-height:100%;box-shadow:6px 0 20px #17203310;}
 .cuigengji .chapter-drop-after::after {content:'';position:absolute;inset:auto 0 -3px;height:2px;border-radius:2px;background:var(--cg-accent);pointer-events:none;}
-.cuigengji .chapter-directory {--cg-directory-inset:16px;--cg-directory-top:16px;}
+.cuigengji .chapter-directory {scroll-padding-block-start:152px;--cg-directory-inset:16px;--cg-directory-top:16px;}
 .cuigengji .chapter-directory .directory-header {position:sticky;top:calc(-1 * var(--cg-directory-top));z-index:6;margin:calc(-1 * var(--cg-directory-top)) calc(-1 * var(--cg-directory-inset)) 0;padding:var(--cg-directory-top) var(--cg-directory-inset) 12px;background:color-mix(in srgb,var(--cg-ink) 2%,var(--cg-paper));border-bottom:1px solid var(--cg-line);}
 .cuigengji .directory-summary {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px;padding:0 2px;font-size:11.5px;color:var(--cg-muted);font-variant-numeric:tabular-nums;}
 .cuigengji .directory-summary .directory-sort-note {display:inline;margin:0;color:var(--cg-accent);}
-.cuigengji .directory-foot {padding:10px 8px;margin-top:12px;}
+.cuigengji .directory-foot {display:flex;align-items:center;gap:8px;padding:10px 8px;margin-top:12px;}
+.cuigengji .directory-foot .directory-export-entry {border:0;background:transparent;color:var(--cg-muted);font-size:12px;padding:4px 8px;min-height:28px;}
+.cuigengji .directory-foot .directory-export-entry:hover {color:var(--cg-accent);background:var(--cg-wash);}
 .cuigengji .directory-foot .recycle-entry {margin-left:auto;}
+.cuigengji .directory-collapsed .directory-export-entry {display:none;}
 .cuigengji .directory-collapsed .chapter-directory {--cg-directory-inset:6px;}
 .cuigengji .directory-collapsed .directory-search,.cuigengji .directory-collapsed .directory-summary {display:none;}
 .cuigengji .directory-drawer .chapter-directory {--cg-directory-top:8px;}

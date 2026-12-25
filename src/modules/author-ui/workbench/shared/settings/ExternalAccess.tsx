@@ -426,7 +426,7 @@ export function ConnectionsManager({ call }: { call: FeatureCall }) {
               <BookPicker value={editor.books} books={books} change={(v) => setEditor({ ...editor, books: v })} />
               <PermissionRows
                 value={editor.permissions}
-                change={(m, v) => setEditor({ ...editor, permissions: { ...editor.permissions, [m]: v } })}
+                change={(m, v) => setEditor({ ...editor, permissions: { ...editor.permissions, [m]: v, ...(m==='manuscript'&&v==='none'?{annotations:'none' as const}:{}) } })}
               />
               {note && (
                 <p role="alert" className="notice error">

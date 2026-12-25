@@ -63,7 +63,8 @@ export function importPreset(input: Row, orderId?: string | number) {
       if(format==='prompt-manager'){missing.push(item.identifier);continue;}
       fail(`排列引用了不存在的条目：${item.identifier}`);
     }
-    add(map.get(item.identifier),item.enabled??map.get(item.identifier).enabled??true);
+    const prompt=map.get(item.identifier);
+    add(prompt,item.enabled!==false&&prompt.enabled!==false);
   }
   for (const p of data.prompts) add(p,order?false:p.enabled!==false);
   const warnings=['导入后整体停用，核对后启用并保存。启用条目的正文按当前列表顺序加入写作要求。', '仅使用提示词内容；酒馆消息角色、触发、插入深度及装填规则不执行。模型和采样参数由 DSH 管理，原始文件随备份保留。'];

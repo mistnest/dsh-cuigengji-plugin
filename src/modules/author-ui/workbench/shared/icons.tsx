@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type IconName = 'folder' | 'folderPlus' | 'folderArrow' | 'pagePlus' | 'collapseAll' | 'home' | 'refresh' | 'settings' | 'filter' | 'edit' | 'about' | 'person' | 'world' | 'trash' | 'restore' | 'sidebar' | 'search' | 'expand' | 'collapse' | 'plan' | 'book' | 'star' | 'download' | 'image' | 'clock' | 'link' | 'typography' | 'pen' | 'companion' | 'database' | 'note' | 'sliders' | 'chart' | 'coin' | 'chevronRight' | 'rotateCcw';
+export type IconName = 'folder' | 'folderPlus' | 'folderArrow' | 'pagePlus' | 'collapseAll' | 'home' | 'refresh' | 'settings' | 'filter' | 'edit' | 'about' | 'person' | 'world' | 'trash' | 'restore' | 'sidebar' | 'search' | 'expand' | 'collapse' | 'plan' | 'book' | 'star' | 'download' | 'image' | 'clock' | 'link' | 'typography' | 'pen' | 'companion' | 'database' | 'note' | 'sliders' | 'chart' | 'coin' | 'chevronDown' | 'chevronRight' | 'rotateCcw';
 const paths: Record<IconName, React.ReactNode> = {
   download:<><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></>,
   folderPlus:<><path d="M13 20H3V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v4"/><path d="M15 17h8M19 13v8"/></>,
@@ -36,6 +36,7 @@ const paths: Record<IconName, React.ReactNode> = {
   sliders: <><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></>,
   chart: <><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></>,
   coin: <><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5a2.5 2.5 0 0 0-5 0c0 2.5 5 2 5 4.5a2.5 2.5 0 0 1-5 0"/><path d="M12 6.5v11"/></>,
+  chevronDown: <path d="m6 9 6 6 6-6" strokeWidth="1.8"/>,
   chevronRight: <path d="m9 18 6-6-6-6"/>,
   rotateCcw: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></>,
 };

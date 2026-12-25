@@ -3,7 +3,7 @@ import poses from '../assets/pets/cuigengji-pet-poses.png';
 
 export interface GuidanceProps {enabled?: boolean; disabled?: boolean; onToggle: () => void; plain?: boolean}
 export function GuidanceToggle({enabled,disabled,onToggle,plain=false}:GuidanceProps) {
-  return <button className={`guidance-toggle${plain?' guidance-toggle-plain':''}`} role="switch" aria-label="当前会话写作指引" aria-checked={enabled===true} disabled={disabled||enabled===undefined} onClick={onToggle} title="开启：自动提供核心指引，创作记忆按需查阅。关闭：通过 MCP 按需读取，AI 可能不会主动调用，可明确说“使用催更姬”。已有聊天记录保留。">
+  return <button className={`guidance-toggle${plain?' guidance-toggle-plain':''}`} role="switch" aria-label="当前会话写作指引" aria-checked={enabled===true} disabled={disabled||enabled===undefined} onClick={onToggle} title="开启：自动提供核心指引和本书已启用的创作记忆。关闭：通过 MCP 按需读取，AI 可能不会主动调用，可明确说“使用催更姬”。已有聊天记录保留。">
     {!plain&&<span className="guidance-face" aria-hidden="true" style={{backgroundImage:`url(${poses})`,backgroundPosition:enabled?'0 100%':'0 0'}}/>}
     <span><strong>当前会话写作指引</strong><small>{enabled===undefined?'读取中…':enabled?'已开启 · 自动提供写作提示':'已关闭 · 需要时仍可调用催更姬'}</small></span>
     <span className="guidance-track" aria-hidden="true"><i/></span>

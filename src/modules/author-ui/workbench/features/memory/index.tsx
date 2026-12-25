@@ -35,7 +35,7 @@ function MemoryWorkspace(props:Props) {
     }
   },[props.referenceTarget?.token,allNodes]);
   const scope=`${novelId}:settings:folder:${folderId||'root'}`;
-  const folderActions=useTreeGroupActions({prefix:'graph',novelId,pageId:null,call,run,refresh:resource.reload,reveal:()=>setQuery('')});
+  const folderActions=useTreeGroupActions({creationPoint:()=>settings.canvas.current?.(),prefix:'graph',novelId,pageId:null,call,run,refresh:resource.reload,reveal:()=>setQuery('')});
   const [collapseKey,setCollapseKey]=useState(0);
   const [directoryReveal,setDirectoryReveal]=useState<string|null>(null);
   useEffect(()=>setDirectoryReveal(null),[novelId]);
@@ -69,7 +69,7 @@ function MemoryWorkspace(props:Props) {
     onMove={async(ids,groupId)=>{if(await settings.moveNodes(ids,groupId))setChecked([]);}}
     onFolder={()=>settings.createFolder(checked)} onDuplicate={()=>settings.duplicateNodes(checked)} onDelete={()=>settings.removeNodes(checked)}/>:<>
     <button className="module-select" aria-label="多选" disabled={busy} onClick={settings.beginBatch}>多选</button>
-    <details className="menu"><summary className="primary">＋ 设定</summary><div className="menu-panel"><button disabled={busy} onClick={()=>create('character_card')}>新建角色卡</button><button disabled={busy} onClick={()=>create('world_entry')}>新建世界书</button></div></details>
+    <details className="menu"><summary className="primary">＋ 设定<Icon name="chevronDown"/></summary><div className="menu-panel"><button disabled={busy} onClick={()=>create('character_card')}>新建角色卡</button><button disabled={busy} onClick={()=>create('world_entry')}>新建世界书</button></div></details>
     <details className="menu"><summary aria-label="设定更多操作">···</summary><div className="menu-panel"><button disabled={busy} onClick={()=>onTransfer({mode:'import',selection:{kind:'memory',novelId}})}>导入设定</button><button disabled={busy} onClick={()=>onTransfer({mode:'export',selection:{kind:'memory',novelId,...(folderId?{groupIds:[folderId]}:{})}})}>{folderId?'导出当前文件夹':'导出全部设定'}</button></div></details>
   </>}</>;
   const detail=node&&<DetailPage key={node.id} className="memory-detail" backLabel={trail.previous?'‹ 返回上一条':'‹ 返回设定'} onBack={close}><NodeEditor {...{call,novelId,run,busy,saved,groups,onTransfer,onChapter:props.onChapter}} referenceName={(id:string)=>allNodes.find(n=>n.id===id)?.name||''} initial={node} latest={allNodes.find(n=>n.id===node.id)}>
@@ -107,7 +107,9 @@ function MemoryWorkspace(props:Props) {
         onOpenFolder={settings.switchFolder} allGroups={groups} scopeFolderId={folderId}
         multiSelect={batch} selection={checked} onSelectionChange={ids=>setChecked([...checked.filter(id=>!visibleIds.has(id)),...ids])} onHighlightChange={settings.setHighlighted} focusId={settings.focused} focused={()=>settings.setFocused(null)}
         onReady={center=>{canvas.current=center;}} onNew={(position,connection,type)=>create(type||(allNodes.find(n=>n.id===connection?.id)?.type==='world_entry'?'world_entry':'character_card'),position,connection)} creation={creating} saveCreation={settings.saveCreation} cancelCreation={()=>setCreating(null)}
-        onSelect={open} onConnect={settings.connectDirect} onLayout={settings.saveLayout} onArrange={settings.arrangeLayout} onEdit={setEdge} onDelete={settings.disconnect} onRemove={settings.removeNodes} onDuplicate={settings.duplicateNodes} onMove={settings.moveNodes} onCreateFolder={settings.createFolder} onRenameFolder={folderActions.rename} onDissolveFolder={folderActions.remove}/></ResourceState>
+        onSelect={open} onConnect={settings.connectDirect}
+        onName={(edge,name)=>run(()=>call('edge.update',{novelId,edgeId:edge.id,expectedRevision:edge.revision,name,requestId:crypto.randomUUID()}))}
+        onStatus={(node,status)=>run(()=>call('graph.update',{novelId,nodeId:node.id,expectedRevision:node.revision,status,requestId:crypto.randomUUID()}))} onLayout={settings.saveLayout} onArrange={settings.arrangeLayout} onEdit={setEdge} onDelete={settings.disconnect} onRemove={settings.removeNodes} onDuplicate={settings.duplicateNodes} onMove={settings.moveNodes} onCreateFolder={settings.createFolder} onRenameFolder={folderActions.rename} onDissolveFolder={folderActions.remove}/></ResourceState>
     </div>
   </OrganizedWorkspace>{edge&&<Modal title={edge.id?'编辑关系':'添加关系'} close={()=>setEdge(null)}><EdgeEditor key={edge.id||`new:${edge.from}:${edge.to}`} {...{call,novelId,run,busy}} nodes={allNodes} initial={edge} saved={()=>setEdge(null)}/></Modal>}</div>;
 }

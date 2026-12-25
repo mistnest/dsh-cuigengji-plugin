@@ -36,4 +36,5 @@ export function registerRpcRoute(ctx: Context, services: HumanServices) {
       return Response.json({type:'server-response',rpcId,result});
     },
   });
+  return dispatchRpc;
 }

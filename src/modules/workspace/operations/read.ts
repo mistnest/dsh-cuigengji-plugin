@@ -18,11 +18,12 @@ export async function loadActionRecords(read: WorkspaceRecordReader, action: str
   if (typeof args.requestId === 'string') {
     const key = digest(args.requestId), previous = await read.receipt(key);
     if (previous !== undefined) {
-      const cachedNovelId = args.novelId || state.bindings[digest(actor.sessionId || '')]?.novelId || previous.novelId;
+      const cachedNovelId = args.novelId || state.bindings[digest(actor.sessionId || '')]?.activeNovelId || state.bindings[digest(actor.sessionId || '')]?.novelId || previous.novelId;
       if (state.novels[cachedNovelId]?.archived && !(actor.kind === 'human' && ['novel.get', 'novel.export', 'novel.archive', 'novel.restore', 'novel.purge'].includes(action))) throw Object.assign(new Error('作品已在回收站，请先恢复作品'), {code: 'NOVEL_RECYCLED'});
       return state;
     }
   }
+  if(action==='context.commitBatch')await read.activity([localDay().slice(0,4)].filter(year=>read.activityYears.includes(year)));
   if(action.startsWith('cleanup.')&&args.scope==='novel-trash')return read.full();
   if(action==='activity.input'){
     if(!Number.isSafeInteger(args.time)||args.time<0||!Number.isFinite(new Date(args.time).getTime()))throw Object.assign(new Error('聊天消息时间无效'),{code:'INVALID_INPUT'});
@@ -30,7 +31,7 @@ export async function loadActionRecords(read: WorkspaceRecordReader, action: str
   }
   if (['guidance.get','guidance.set','novel.list','novel.create','novel.focus','binding.get'].includes(action)) return state;
   const binding = state.bindings[digest(actor.sessionId || '')];
-  const id = action === 'novel.import' ? args.backup?.novel?.id : args.novelId || binding?.novelId;
+  const id = action === 'novel.import' ? args.backup?.novel?.id : args.novelId || binding?.activeNovelId || binding?.novelId;
   if (!id || !own(state.novels, id)) return state;
   const book = await read.book(id), novel = state.novels[id];
   if(action.startsWith('cleanup.')){
@@ -59,6 +60,6 @@ export async function loadActionRecords(read: WorkspaceRecordReader, action: str
     }
     return state;
   }
-  await loadBookOperation(novel, action, args, binding, book);
+  await loadBookOperation(novel, action, args, binding, book, actor);
   return state;
 }

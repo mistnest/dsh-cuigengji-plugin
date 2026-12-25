@@ -73,6 +73,15 @@ function planningContent(board) {
   const collections = ["nodes", "edges", "groups", "pages", "decorations"];
   return JSON.stringify(collections.map((key) => Object.entries(board?.[key] || {}).sort(([a], [b]) => a.localeCompare(b)).filter(([, value]) => !value.deleted).map(([id, value]) => [id, Object.fromEntries(Object.entries(value).filter(([field]) => !ignored.has(field)).sort(([a], [b]) => a.localeCompare(b)))])));
 }
+async function executeTrackedOperation(state, novelId, action, args, actor, execute) {
+  if (!tracksActivity(action)) return execute();
+  const novel = novelId && state.novels[novelId];
+  const before = novel ? structuredClone(novel) : null;
+  const prose = tracksProse(action) ? manuscriptProgress(state, novelId).words : void 0;
+  const result = await execute();
+  recordActivity(state, action, { ...args, novelId: novelId || args.novelId }, actor, before, result, prose);
+  return result;
+}
 function recordActivity(state, action, args, actor, beforeNovel, result, beforeProse) {
   if (!tracksActivity(action)) return;
   const novelId = typeof args.novelId === "string" ? args.novelId : null;
@@ -194,6 +203,7 @@ export {
   activityRange,
   applyChatInput,
   emptyActivity,
+  executeTrackedOperation,
   localDay2 as localDay,
   mergeActivity,
   normalizeActivity2 as normalizeActivity,

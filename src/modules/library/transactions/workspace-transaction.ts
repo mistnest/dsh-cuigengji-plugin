@@ -9,7 +9,7 @@ interface Transaction<T, Target> {
   requestId?: unknown;
   signature(): string;
   prepare(state: Workspace): Promise<Target>;
-  apply(state: Workspace, target: Target): Promise<{result: T; novelId?: string}>;
+  apply(state: Workspace, target: Target): Promise<{result: T; novelId?: string; attachments?: FileChanges}>;
 }
 
 /** Hold one lock across the fresh authorization check, receipt lookup and commit. */
@@ -38,11 +38,11 @@ export async function runWorkspaceTransaction<T, Target>(store: TransactionStore
     const before = JSON.stringify(state);
     // Activity is intentionally non-enumerable on the public workspace snapshot.
     const activityBefore = JSON.stringify(state.activity || {});
-    const {result, novelId} = await operation.apply(state, target);
+    const {result, novelId, attachments = new Map()} = await operation.apply(state, target);
     if (key) {
       state.requests[key] = {signature, result: structuredClone(result), timestamp: new Date().toISOString(), ...(novelId ? {novelId} : {})};
     }
-    const attachments=await finish?.(result,state);
+    for (const [path,content] of await finish?.(result,state) ?? []) attachments.set(path,content);
     if (attachments?.size || JSON.stringify(state) !== before || JSON.stringify(state.activity || {}) !== activityBefore || store.hasGeneratedSettingHistory(state)) {
       await store.save(state,attachments);
       store.clearGeneratedSettingHistory(state);

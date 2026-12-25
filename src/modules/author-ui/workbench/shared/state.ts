@@ -1,3 +1,5 @@
+import {DraftBuffer} from './draft-buffer.ts';
+import {useMemo,useLayoutEffect} from 'react';
 import type { Draft } from './drafts.ts';
 import type { Dispatch, SetStateAction } from 'react';
 import { draftKey, draftScope, claimLegacyDraft, restoreDraft, persistDraft, rebaseDraft } from './drafts.ts';
@@ -65,6 +67,15 @@ export function usePreference<T>(name: string, fallback: T): [T, Dispatch<SetSta
 }
 // Components using this hook mount only after the server value is available.
 // The server revision is retained in the draft; restoration never adopts a newer CAS base.
+function changedFields<T extends object>({base,value}:Draft<T>) {
+  if(base===value)return false;
+  const keys=Object.keys(value) as (keyof T)[];
+  return keys.length!==Object.keys(base).length||keys.some(key=>{
+    if(Object.is(base[key],value[key]))return false;
+    if(typeof base[key]!=='object'||typeof value[key]!=='object')return true;
+    return JSON.stringify(base[key])!==JSON.stringify(value[key]);
+  });
+}
 export function useDraft<T extends object>(entityKey: string, initial: T) {
   const scope = useDraftScope();
   const key = draftKey(scope, entityKey);
@@ -72,22 +83,24 @@ export function useDraft<T extends object>(entityKey: string, initial: T) {
   const [cacheError, setCacheError] = useState('');
   const current = useRef(state);
   current.current = state;
-  const dirty = JSON.stringify(state.value) !== JSON.stringify(state.base);
+  const buffer = useMemo(()=>new DraftBuffer(),[key]);
+  useLayoutEffect(()=>buffer.bind(),[buffer]);
+  const dirty = useMemo(()=>changedFields(state),[state]);
   useEffect(() => {
     activeDrafts.set(key, dirty);
     return () => {
       activeDrafts.delete(key);
     };
   }, [key, dirty]);
-  const persist = (next: Draft<T>) => {
-    if (JSON.stringify(next.value) === JSON.stringify(next.base)) memoryDrafts.delete(key);
-    else memoryDrafts.set(key, next);
-    try {
-      persistDraft(localStorage, key, next);
-      setCacheError('');
-    } catch {
-      setCacheError('本地草稿缓存失败，请先保存再离开。');
-    }
+  const persist = (next: Draft<T>,immediate=false) => {
+    const modified=changedFields(next);
+    if(modified)memoryDrafts.set(key,next);
+    else memoryDrafts.delete(key);
+    buffer.schedule(()=>{
+      try {persistDraft(localStorage,key,next,modified);setCacheError('');}
+      catch {setCacheError('本地草稿缓存失败，请先保存再离开。');}
+    });
+    if(immediate)buffer.flush();
   };
   const change: Dispatch<SetStateAction<T>> = (next) => {
     const value = typeof next === 'function' ? next(current.current.value) : next;
@@ -100,7 +113,7 @@ export function useDraft<T extends object>(entityKey: string, initial: T) {
     const next = { base: value, value };
     current.current = next;
     setState(next);
-    persist(next);
+    persist(next,true);
   };
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -116,7 +129,7 @@ export function useDraft<T extends object>(entityKey: string, initial: T) {
     const next = rebaseDraft(current.current, server);
     current.current = next;
     setState(next);
-    persist(next);
+    persist(next,true);
   };
   return { value: state.value, base: state.base, change, accept, rebase, dirty, cacheError };
 }

@@ -1,8 +1,10 @@
+import {folderSize} from '../../cards/canvas/folders.ts';
 import { randomUUID } from 'node:crypto';
 import {assertGroupHierarchy,groupTrail} from '../../cards/directory/groups.ts';
 import {memoryPageId,validateMemoryPages,type MemoryPage} from './pages.ts';
 
 export interface Group {
+  width?:number|null; height?:number|null;
   id: string;
   revision: number;
   name: string;
@@ -38,6 +40,7 @@ export function validateMemoryGroups(novel: GroupedNovel): void {
   for(const group of Object.values(novel.memoryGroups||{})){
     memoryPageId(novel,group.pageId);
     if(group.parentId&&(novel.memoryGroups![group.parentId].pageId??null)!==(group.pageId??null))fail('INVALID_BACKUP','文件夹与父文件夹须在同一画布');
+    folderSize(group,'INVALID_BACKUP');
     if(group.position!=null&&(!isRecord(group.position)||!Number.isFinite(group.position.x)||!Number.isFinite(group.position.y)))fail('INVALID_BACKUP','文件夹位置无效');
   }
   for (const member of Object.values(novel.nodes)) {
@@ -75,7 +78,7 @@ export function memoryGroupAction(novel: GroupedNovel, action: string, args: Rec
     const members=args.members===undefined?[]:args.members;
     if(!Array.isArray(members)||members.length>200||new Set(members.map(m=>m?.id)).size!==members.length)fail('INVALID_INPUT','文件夹成员须为不重复的设定，最多 200 项');
     const selected=(members as unknown[]).map((m:unknown)=>{if(!isRecord(m)||typeof m.id!=='string'||!Object.hasOwn(novel.nodes,m.id))return fail('NOT_FOUND','设定不存在');const node=novel.nodes[m.id];if(node.deleted||(node.pageId??null)!==pageId)fail('INVALID_INPUT','只能收纳当前画布的设定');check(node,m.expectedRevision);return node;});
-    const group: Group = { id: randomUUID(), revision: 1, name: text(args.name), summary: text(args.summary ?? '', true), parentId,pageId,...(position?{position:position as {x:number;y:number}}:{}),createdAt: timestamp, updatedAt: timestamp };
+    const group: Group = { ...folderSize(args),id: randomUUID(), revision: 1, name: text(args.name), summary: text(args.summary ?? '', true), parentId,pageId,...(position?{position:position as {x:number;y:number}}:{}),createdAt: timestamp, updatedAt: timestamp };
     for(const node of selected){node.groupId=group.id;touch(node);}
     novel.memoryGroups = groups; groups[group.id] = group; touch(novel); return group;
   }
@@ -89,7 +92,7 @@ export function memoryGroupAction(novel: GroupedNovel, action: string, args: Rec
     const parentId = args.parentId === undefined ? group.parentId??null : groupId(novel,args.parentId);
     if(parentId&&(groups[parentId].pageId??null)!==(group.pageId??null))fail('INVALID_INPUT','文件夹只能移动到同一画布的目录');
     assertGroupHierarchy(Object.values(groups).map(g=>g.id===group.id?{...g,parentId}:g),'INVALID_INPUT');
-    Object.assign(group, { name, summary, parentId, ...(position===undefined?{}:{position}) }); touch(group); touch(novel); return group;
+    Object.assign(group, { ...folderSize(args),name, summary, parentId, ...(position===undefined?{}:{position}) }); touch(group); touch(novel); return group;
   }
   if (action === 'graph.group.delete') {
     if (args.confirm !== true) fail('CONFIRM_REQUIRED', '删除分组需要确认；资料和子分组将上移一级');

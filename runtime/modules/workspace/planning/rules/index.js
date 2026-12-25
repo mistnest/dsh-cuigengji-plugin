@@ -1,3 +1,7 @@
+import { folderSize } from "../../cards/canvas/folders.js";
+import { placeCard } from "../../cards/canvas/placement.js";
+import { CARD_WIDTH, CARD_HEIGHT } from "../../cards/canvas/model.js";
+import { planningStructure } from "./hierarchy.js";
 import { ensurePlanning, validatePlanning } from "./model.js";
 import { normalizePlanningOperations } from "./operations.js";
 import { ensurePlanning as ensurePlanning2, validatePlanning as validatePlanning2 } from "./model.js";
@@ -50,7 +54,7 @@ function planningAction(novel, action, args, actor) {
   if (action === "planning.groups") return Object.values(board.groups).filter((g) => !g.deleted && inPage(g)).map((group) => ({ ...group, parentId: group.parentId ?? null, path: groupTrail(Object.values(board.groups), group.id).map((g) => g.name) }));
   if (action.startsWith("planning.group.")) {
     const op = action.slice("planning.".length);
-    const result = planningAction(novel, "planning.apply", { ...args, operations: [{ op, id: args.groupId, expectedRevision: args.expectedRevision, confirm: args.confirm, ref: "group", value: { name: args.name, summary: args.summary, parentId: args.parentId, ...op === "group.create" ? { pageId: args.pageId } : {} } }] }, actor);
+    const result = planningAction(novel, "planning.apply", { ...args, operations: [{ op, id: args.groupId, expectedRevision: args.expectedRevision, confirm: args.confirm, ref: "group", value: { name: args.name, summary: args.summary, parentId: args.parentId, position: args.position, ...folderSize(args), ...op === "group.create" ? { pageId: args.pageId } : {} } }] }, actor);
     return { ...novel.planning.groups[result.mapping.group || args.groupId || ""], sequence: result.sequence, transactionId: result.transactionId };
   }
   if (action === "planning.list" || action === "planning.search") {
@@ -119,7 +123,8 @@ ${n.summary}`.toLowerCase().includes(q))).map(({ content, ...n }) => n);
       update(change.collection, change.id, change.before || { ...current, deleted: true }, true);
     }
   } else {
-    for (const op of normalizePlanningOperations(args.operations)) {
+    const operations = normalizePlanningOperations(args.operations);
+    for (const op of operations) {
       if (op.op === "page.create") {
         const id = randomUUID();
         if (op.ref) {
@@ -166,7 +171,7 @@ ${n.summary}`.toLowerCase().includes(q))).map(({ content, ...n }) => n);
           Object.defineProperty(mapping, op.ref, { value: id, enumerable: true });
         }
         const parentId = resolve(op.value?.parentId) || null, pageId = op.value?.pageId === void 0 ? parentId ? draft.groups[parentId]?.pageId ?? null : null : resolve(op.value.pageId) || null;
-        update("groups", id, { name: op.value?.name, summary: op.value?.summary ?? "", parentId, pageId, ...op.value?.position ? { position: op.value.position } : {}, deleted: false });
+        update("groups", id, { ...folderSize(op.value), name: op.value?.name, summary: op.value?.summary ?? "", parentId, pageId, ...op.value?.position ? { position: op.value.position } : {}, deleted: false });
       } else if (op.op === "group.update" || op.op === "group.delete") {
         const id = resolve(op.id), group = entity(draft.groups, id);
         check(group, op.expectedRevision);
@@ -177,7 +182,7 @@ ${n.summary}`.toLowerCase().includes(q))).map(({ content, ...n }) => n);
           for (const note of Object.values(draft.decorations)) if (note.groupId === id) update("decorations", note.id, { groupId: group.parentId ?? null });
           for (const child of Object.values(draft.groups)) if (child.parentId === id) update("groups", child.id, { parentId: group.parentId ?? null });
           update("groups", id, { deleted: true });
-        } else update("groups", id, Object.fromEntries(["name", "summary", "parentId", "position"].filter((k) => op.value?.[k] !== void 0).map((k) => [k, k === "parentId" ? resolve(op.value[k]) || null : op.value[k]])));
+        } else update("groups", id, { ...folderSize(op.value), ...Object.fromEntries(["name", "summary", "parentId", "position"].filter((k) => op.value?.[k] !== void 0).map((k) => [k, k === "parentId" ? resolve(op.value[k]) || null : op.value[k]])) });
       } else if (op.op === "node.create") {
         const id = randomUUID();
         if (op.ref) {
@@ -185,7 +190,34 @@ ${n.summary}`.toLowerCase().includes(q))).map(({ content, ...n }) => n);
           Object.defineProperty(mapping, op.ref, { value: id, enumerable: true });
         }
         const groupId = resolve(op.value?.groupId) || null;
-        update("nodes", id, { title: "\u65B0\u89C4\u5212", summary: "", content: "", scope: "unspecified", status: "idea", threads: [], chapterRefs: [], memoryRefs: [], ...pickNode(op.value), pageId: op.value?.pageId === void 0 ? groupId ? draft.groups[groupId]?.pageId ?? null : null : resolve(op.value.pageId) || null, groupId, parentId: resolve(op.value?.parentId) || null, deleted: false });
+        const pageId = op.value?.pageId === void 0 ? groupId ? draft.groups[groupId]?.pageId ?? null : null : resolve(op.value.pageId) || null;
+        const value = pickNode(op.value);
+        if (actor.kind === "agent" && value.position === void 0) {
+          const onPage = (n) => !n.deleted && (n.pageId ?? null) === pageId;
+          const nodes = Object.values(draft.nodes).filter(onPage).sort((a, b) => a.id.localeCompare(b.id));
+          const { objects, folders } = planningStructure(nodes, Object.values(draft.decorations).filter(onPage), Object.values(draft.groups).filter(onPage));
+          const layoutEdges = nodes.some((n) => !n.position) ? Object.values(draft.edges).filter((e) => !e.deleted) : [];
+          const reserved = operations.flatMap((o) => {
+            if (o.op !== "node.create" && o.op !== "decoration.create" && o.op !== "group.create" || !o.value?.position) return [];
+            if ((resolve(o.value.pageId) || draft.groups[resolve("groupId" in o.value ? o.value.groupId : null)]?.pageId || null) !== pageId) return [];
+            return [{ ...o.value.position, width: o.op === "node.create" ? CARD_WIDTH : o.value.width ?? 280, height: o.op === "node.create" ? CARD_HEIGHT : o.op === "decoration.create" ? o.value.height ?? 160 : o.value.height ?? 176 }];
+          });
+          const link = op.ref && operations.find((o) => o.op === "edge.create" && (o.value.to === op.ref || o.value.from === op.ref));
+          const anchor = link && link.op === "edge.create" ? resolve(link.value.to === op.ref ? link.value.from : link.value.to) : resolve(value.parentId);
+          const memory = Array.isArray(value.memoryRefs) ? novel.nodes[value.memoryRefs[0]] : void 0;
+          value.position = placeCard(
+            "planning",
+            novel.cardImages,
+            objects,
+            folders,
+            layoutEdges,
+            anchor,
+            reserved,
+            memory?.position,
+            !!link && link.op === "edge.create" && link.value.from === op.ref && !draft.nodes[anchor]
+          );
+        }
+        update("nodes", id, { title: "\u65B0\u89C4\u5212", summary: "", content: "", scope: "unspecified", status: "idea", threads: [], chapterRefs: [], memoryRefs: [], ...value, pageId, groupId, parentId: resolve(op.value?.parentId) || null, deleted: false });
       } else if (op.op === "node.update") {
         const id = resolve(op.id), node = entity(draft.nodes, id);
         check(node, op.expectedRevision);

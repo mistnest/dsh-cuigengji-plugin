@@ -1,3 +1,5 @@
+import {DraftBuffer} from '../../shared/draft-buffer.ts';
+import type {AutoSaveMode} from '../../shared/settings/autosave.ts';
 import { persistDraft, restoreDraft, claimLegacyDraft } from '../../shared/drafts.ts';
 
 export interface Chapter {
@@ -43,7 +45,7 @@ export function mergeChapter(base: Chapter, local: Chapter, remote: Chapter): Ch
 type Phase='saved'|'waiting'|'saving'|'error'|'conflict';
 type State={base:Chapter;value:Chapter;phase:Phase;error:string;cacheError:string;notice:string;remote:Chapter|null};
 type Storage=Pick<globalThis.Storage,'getItem'|'setItem'|'removeItem'>;
-type Options={key:string;initial:Chapter;storage:Storage;read:()=>Promise<Chapter>;write:(value:Chapter,base:Chapter,requestId:string)=>Promise<Partial<Chapter>>;onSaved:()=>void;delay?:number};
+type Options={key:string;initial:Chapter;storage:Storage;read:()=>Promise<Chapter>;write:(value:Chapter,base:Chapter,requestId:string)=>Promise<Partial<Chapter>>;onSaved:()=>void;delay?:number;mode?:AutoSaveMode};
 
 /** One serialized save queue per chapter. It survives chapter switches and keeps drafts durable. */
 export class ChapterSync {
@@ -67,25 +69,56 @@ export class ChapterSync {
   get dirty(){return !same(this.state.base,this.state.value);}
   snapshot=()=>this.state;
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
-  private publish(patch:Partial<State>){
+  readonly drafts=new DraftBuffer();
+  private publish(patch:Partial<State>,typing=false){
     this.state={...this.state,...patch};
-    try{persistDraft(this.options.storage,this.options.key,{base:this.state.base,value:this.state.value});this.state.cacheError='';}
-    catch{this.state.cacheError='本地草稿缓存失败，请保持此页面打开并重试保存。';}
+    if(patch.base||patch.value){
+      this.drafts.schedule(()=>{
+        let cacheError='';
+        try{persistDraft(this.options.storage,this.options.key,{base:this.state.base,value:this.state.value},this.dirty);}
+        catch{cacheError='本地草稿缓存失败，请保持此页面打开并重试保存。';}
+        if(cacheError!==this.state.cacheError)this.publish({cacheError});
+      });
+      if(!typing)this.drafts.flush();
+    }
     this.listeners.forEach(fn=>fn());
+  }
+  get mode(){return this.options.mode??'delay';}
+  configure(mode:AutoSaveMode,delay:number){
+    this.options={...this.options,mode,delay};
+    this.schedule();
   }
   private schedule(delay=this.options.delay??1500){
     clearTimeout(this.timer);
-    if(!this.composing&&this.state.phase!=='conflict')this.timer=setTimeout(()=>void this.flush(),delay);
+    if(this.mode==='delay'&&!this.composing&&!this.state.remote&&(this.dirty||this.pending||this.pendingRemote))
+      this.timer=setTimeout(()=>void this.flush(),delay);
   }
+  leave=async()=>{
+    clearTimeout(this.timer);
+    this.drafts.flush();
+    this.composing=false;
+    if(this.mode==='manual')return;
+    // An older request may still be saving while the author finishes typing.
+    await this.flush();
+    if(this.options.mode!=='manual'&&this.dirty&&this.state.phase==='waiting')await this.flush();
+  };
+  online=async()=>{
+    if(this.mode==='delay'||this.mode==='leave'&&this.pending)await this.flush();
+    await this.refresh();
+  };
   change=(next:Chapter|((old:Chapter)=>Chapter))=>{
     this.touched=Date.now();this.retries=0;
-    this.publish({value:typeof next==='function'?next(this.state.value):next,notice:'',phase:this.state.remote?'conflict':this.saving?'saving':'waiting'});
+    this.publish({value:typeof next==='function'?next(this.state.value):next,notice:'',phase:this.state.remote?'conflict':this.saving?'saving':'waiting'},true);
     this.schedule();
   };
-  composition=(active:boolean)=>{this.composing=active;if(active)clearTimeout(this.timer);else this.schedule();};
+  composition=(active:boolean)=>{this.composing=active;if(active)clearTimeout(this.timer);else {
+    this.drafts.flush();
+    if(this.pendingRemote&&!this.saving){const remote=this.pendingRemote;this.pendingRemote=null;this.reconcile(remote);}
+    this.schedule();
+  }};
   accept=(value:Chapter)=>{
     if(this.saving)return;
-    this.pending=null;this.pendingRemote=null;this.retries=0;
+    clearTimeout(this.timer);this.pending=null;this.pendingRemote=null;this.retries=0;
     this.publish({base:value,value,remote:null,phase:'saved',error:'',notice:''});
   };
   rebase=(remote:Chapter)=>{
@@ -105,22 +138,29 @@ export class ChapterSync {
     this.publish({base:remote,value,remote:null,phase:dirty?'waiting':'saved',error:'',notice:dirty?'已合并双方不同位置的修改':'已同步最新正文'});
     if(dirty)this.schedule();
   }
-  refresh=async()=>{
+  refresh=async(fresh?:Chapter)=>{
     if(this.reading||this.saving||this.pending)return;
     this.reading=true;
     try{
-      const remote=await this.options.read();
+      const remote=fresh??await this.options.read();
       if(this.saving||this.pending)return;
-      if(this.composing||Date.now()-this.touched<(this.options.delay??1500)){this.pendingRemote=remote;this.schedule();}
+      if(remote.revision<=this.state.base.revision)return;
+      if(this.composing||this.mode==='delay'&&Date.now()-this.touched<(this.options.delay??1500)){this.pendingRemote=remote;this.schedule();}
       else this.reconcile(remote);
     }catch{/* The directory reports read failures; retain the complete local draft. */}
     finally{this.reading=false;}
   };
   private flight:Promise<void>|null=null;
   flush=():Promise<void>=>{
+    this.drafts.flush();
     if(this.flight)return this.flight;
     this.flight=this.performFlush().finally(()=>{this.flight=null;});
     return this.flight;
+  };
+  saveNow=async()=>{
+    const previous=this.flight||this.pending;
+    await this.flush();
+    if(previous&&this.dirty&&this.state.phase==='waiting')await this.flush();
   };
   /** A destructive UI action must wait for the submitted snapshot and later typing. */
   prepareRemoval=async()=>{
@@ -155,12 +195,12 @@ export class ChapterSync {
         this.pending=null;
         try{this.reconcile(await this.options.read());}
         catch{this.publish({phase:'error',error:'无法读取最新正文，草稿已保留。请重试。'});}
-      }else{this.publish({phase:'error',error:'自动保存失败，草稿已保留。请重试。'});this.retries++;}
+      }else{this.publish({phase:'error',error:'保存失败，草稿已保留。请重试。'});this.retries++;}
     }finally{
       this.saving=false;
       if(this.state.phase==='waiting')this.schedule();
       else if(this.state.phase==='error'&&this.retries>0&&this.retries<=2)this.schedule(2000*this.retries);
     }
   };
-  dispose(){clearTimeout(this.timer);this.listeners.clear();}
+  dispose(){this.drafts.flush();clearTimeout(this.timer);this.listeners.clear();}
 }

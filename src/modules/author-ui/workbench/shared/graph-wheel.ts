@@ -19,6 +19,7 @@ export function wheelCamera(camera:Camera,event:WheelInput,anchor:Point,viewport
     // steps so one packet cannot jump across the entire zoom range.
     const delta=-y*(modified ? .01 : .0015);
     const exponent=modified?Math.max(-.25,Math.min(.25,delta)):delta;
+    // Both wheel and pinch share the camera limits, including restored 20% views.
     return zoomAt(camera,camera.zoom*Math.exp(exponent),anchor);
   }
   // Chromium may already move Shift+wheel to deltaX. Only remap a Y-only event.

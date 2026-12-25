@@ -60,7 +60,7 @@ function selectProjects(source, selection) {
     }
     for (const b of active(board.nodes)) if (pages.has(b.pageId ?? null)) beats.add(b.id);
     for (const d of active(board.decorations)) if (pages.has(d.pageId ?? null)) decorations.add(d.id);
-  } else if (!n.preset && !(typeof n.creativeMemory === "string" && n.creativeMemory.trim())) fail("\u8FD9\u90E8\u4F5C\u54C1\u8FD8\u6CA1\u6709\u521B\u4F5C\u8BB0\u5FC6\u6216\u5199\u4F5C\u9884\u8BBE");
+  } else if (!n.preset && !n.memoryCollection && !(typeof n.creativeMemory === "string" && n.creativeMemory.trim())) fail("\u8FD9\u90E8\u4F5C\u54C1\u8FD8\u6CA1\u6709\u521B\u4F5C\u8BB0\u5FC6\u6216\u5199\u4F5C\u9884\u8BBE");
   if (selection.kind === "chapters" && !chapters.size || selection.kind === "memory" && !nodes.size && !selection.pageIds?.length && !selection.groupIds?.length || selection.kind === "planning" && !pages.size) fail("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u9879\u5185\u5BB9");
   const initialChapters = new Set(chapters), initialNodes = new Set(nodes);
   if (selection.includeDependencies) {
@@ -90,6 +90,8 @@ function selectProjects(source, selection) {
   delete result.collaboration;
   delete result.collaborationProgress;
   delete result.variables;
+  delete result.annotations;
+  delete result.memoryCollection;
   delete result.creativeMemory;
   delete result.creativeMemoryRevision;
   if (n.variables?.enabled) warnings.push("\u5C40\u90E8\u6570\u636E\u5305\u4E0D\u643A\u5E26\u6574\u672C\u4E66\u7684\u5267\u60C5\u53D8\u91CF\u548C\u4F1A\u8BDD\u8349\u7A3F\uFF1B\u542B\u53D6\u503C\u5B8F\u7684\u6587\u672C\u4FDD\u7559\u539F\u6587\uFF0C\u53EF\u5728\u76EE\u6807\u4F5C\u54C1\u521D\u59CB\u5316\u53D8\u91CF\u3002\u5B8C\u6574\u4F5C\u54C1\u5907\u4EFD\u4F1A\u4FDD\u7559\u53D8\u91CF\u8F68\u8FF9\u3002");
@@ -175,10 +177,6 @@ function selectProjects(source, selection) {
       b.chapterRefs = b.chapterRefs.filter((ref) => chapters.has(ref.chapterId));
       b.memoryRefs = b.memoryRefs.filter((id) => nodes.has(id));
       detached += before - b.chapterRefs.length - b.memoryRefs.length;
-      if (b.status === "written" && !b.chapterRefs.length) {
-        b.status = "selected";
-        warnings.push(`\u201C${b.title}\u201D\u672A\u643A\u5E26\u6B63\u6587\u8BC1\u636E\uFF0C\u5BFC\u5165\u65F6\u6539\u4E3A\u201C\u51C6\u5907\u91C7\u7528\u201D\u3002`);
-      }
       if (b.parentId && !beats.has(b.parentId)) b.parentId = null;
       if (b.groupId && board.groups[b.groupId]) result.planning.groups[b.groupId] = copy(board.groups[b.groupId]);
       delete b.lastSequence;
@@ -188,6 +186,7 @@ function selectProjects(source, selection) {
   if (selection.kind === "preset") {
     if (n.preset) result.preset = copy(n.preset);
     if (typeof n.creativeMemory === "string") {
+      if (n.memoryCollection) result.memoryCollection = copy(n.memoryCollection);
       result.creativeMemory = n.creativeMemory;
       result.creativeMemoryRevision = n.creativeMemoryRevision ?? 0;
     }

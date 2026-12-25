@@ -3,7 +3,8 @@ import {CARD_WIDTH,CARD_HEIGHT} from '../../../workspace/cards/canvas/model.ts';
 export interface Camera extends Point {zoom:number}
 export interface Rect extends Point {width:number;height:number}
 export {CARD_WIDTH,CARD_HEIGHT,PORT_Y} from '../../../workspace/cards/canvas/model.ts';
-export const clampZoom=(zoom:number)=>Math.max(.35,Math.min(1.8,zoom));
+export const MIN_ZOOM=.2;
+export const clampZoom=(zoom:number)=>Math.max(MIN_ZOOM,Math.min(2,zoom));
 export const toWorld=(point:Point,camera:Camera):Point=>({x:(point.x-camera.x)/camera.zoom,y:(point.y-camera.y)/camera.zoom});
 export const toScreen=(point:Point,camera:Camera):Point=>({x:point.x*camera.zoom+camera.x,y:point.y*camera.zoom+camera.y});
 export function zoomAt(camera:Camera,zoom:number,anchor:Point):Camera {const world=toWorld(anchor,camera),next=clampZoom(zoom);return {x:anchor.x-world.x*next,y:anchor.y-world.y*next,zoom:next};}

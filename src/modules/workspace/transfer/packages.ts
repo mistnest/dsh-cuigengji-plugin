@@ -42,7 +42,7 @@ export function selectProjects(source: Novel[], selection: Selection): Slice {
     for (const id of ids) {if (id !== null && board.pages[id].deleted) fail('所选规划页已删除'); pages.add(id);}
     for (const b of active(board.nodes)) if (pages.has(b.pageId ?? null)) beats.add(b.id);
     for (const d of active(board.decorations)) if (pages.has(d.pageId ?? null)) decorations.add(d.id);
-  } else if (!n.preset && !(typeof n.creativeMemory === 'string' && n.creativeMemory.trim())) fail('这部作品还没有创作记忆或写作预设');
+  } else if (!n.preset && !n.memoryCollection && !(typeof n.creativeMemory === 'string' && n.creativeMemory.trim())) fail('这部作品还没有创作记忆或写作预设');
   if (selection.kind === 'chapters' && !chapters.size || selection.kind === 'memory' && !nodes.size && !selection.pageIds?.length && !selection.groupIds?.length || selection.kind === 'planning' && !pages.size) fail('请至少选择一项内容');
   const initialChapters = new Set(chapters), initialNodes = new Set(nodes);
   if (selection.includeDependencies) {
@@ -66,7 +66,9 @@ export function selectProjects(source: Novel[], selection: Selection): Slice {
   const result: Novel = {...copy(n), volumes: {}, chapters: pick(n.chapters, chapters), nodes: pick(n.nodes, nodes), edges: {}, memoryGroups: {},memoryPages:{},plan: null};
   delete result.planning; delete result.preset; delete result.tavernSources; delete result.collaboration; delete result.collaborationProgress;
   delete result.variables;
-  delete result.creativeMemory; delete result.creativeMemoryRevision;
+  // Private discussions travel only with complete works, never with shared fragments.
+  delete result.annotations;
+  delete result.memoryCollection; delete result.creativeMemory; delete result.creativeMemoryRevision;
   if(n.variables?.enabled)warnings.push('局部数据包不携带整本书的剧情变量和会话草稿；含取值宏的文本保留原文，可在目标作品初始化变量。完整作品备份会保留变量轨迹。');
   const volumes = new Set<string>();
   for (const ch of Object.values(result.chapters)) {
@@ -124,7 +126,6 @@ export function selectProjects(source: Novel[], selection: Selection): Slice {
       const before = b.chapterRefs.length + b.memoryRefs.length;
       b.chapterRefs = b.chapterRefs.filter(ref => chapters.has(ref.chapterId)); b.memoryRefs = b.memoryRefs.filter(id => nodes.has(id));
       detached += before - b.chapterRefs.length - b.memoryRefs.length;
-      if (b.status === 'written' && !b.chapterRefs.length) {b.status = 'selected'; warnings.push(`“${b.title}”未携带正文证据，导入时改为“准备采用”。`);}
       if (b.parentId && !beats.has(b.parentId)) b.parentId = null;
       if (b.groupId && board.groups[b.groupId]) result.planning.groups[b.groupId] = copy(board.groups[b.groupId]);
       delete b.lastSequence;
@@ -134,6 +135,7 @@ export function selectProjects(source: Novel[], selection: Selection): Slice {
   if (selection.kind === 'preset') {
     if (n.preset) result.preset = copy(n.preset);
     if (typeof n.creativeMemory === 'string') {
+      if(n.memoryCollection)result.memoryCollection=copy(n.memoryCollection);
       result.creativeMemory = n.creativeMemory;
       result.creativeMemoryRevision = n.creativeMemoryRevision ?? 0;
     }

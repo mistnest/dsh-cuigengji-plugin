@@ -1,6 +1,6 @@
 import { memoryPageId } from "./rules/pages.js";
 import { cas, fail, get, record, touch } from "../operations/records.js";
-import { checkMemorySources, memoryFields } from "./records.js";
+import { memoryFields } from "./records.js";
 function relationAction(novel, action, args) {
   if (action === "edge.get") return get(novel.edges, args.edgeId, "\u5173\u7CFB");
   if (action === "edge.list") {
@@ -59,7 +59,6 @@ function relationAction(novel, action, args) {
     }
     touch(edge);
   }
-  checkMemorySources(novel, edge);
   touch(novel);
   return edge;
 }

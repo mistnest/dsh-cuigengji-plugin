@@ -16,8 +16,14 @@ function checkDirectorySnapshot(expected, current) {
   if (JSON.stringify(directorySnapshot(value.chapters, value.volumes)) !== JSON.stringify(current)) fail("CONFLICT", "\u76EE\u5F55\u987A\u5E8F\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u62D6\u52A8");
 }
 function orderedDirectory(chapters, volumes) {
-  const items = live(chapters).sort((a, b) => a.order - b.order);
-  return [...live(volumes).sort((a, b) => a.order - b.order).map((volume) => volume.id), null].flatMap((volumeId) => items.filter((chapter) => (chapter.volumeId || null) === volumeId));
+  const groups = /* @__PURE__ */ new Map();
+  for (const volume of live(volumes).sort((a, b) => a.order - b.order)) groups.set(volume.id, []);
+  const unassigned = [];
+  for (const chapter of live(chapters).sort((a, b) => a.order - b.order)) {
+    const group = chapter.volumeId === null ? void 0 : groups.get(chapter.volumeId);
+    (group ?? unassigned).push(chapter);
+  }
+  return [...groups.values(), unassigned].flat();
 }
 function planChapterMove(chapters, volumes, chapterId, destination) {
   const source = chapters.find((chapter) => chapter.id === chapterId);

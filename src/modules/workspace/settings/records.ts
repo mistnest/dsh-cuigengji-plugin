@@ -2,8 +2,7 @@ import type { Novel, MemoryFields, MemoryVersion } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
 import {defaultHistoryPolicy, saveVersion} from '../cleanup/policy.ts';
 import { memoryVersionFields } from './rules/history.ts';
-import { staleMemoryEntities } from './rules/invalidation.ts';
-import { clone, fail, get, hash, now, own, source, text, touch } from '../operations/records.ts';
+import { clone, fail, get, hash, now, source, text } from '../operations/records.ts';
 
 export const settingKinds = new Set(['world_book', 'world_entry', 'character_card']);
 export function memoryVersion(node: Row, actor: Row, reason?: string) {
@@ -42,15 +41,6 @@ export function appendMemoryVersion(node: Row, actor: Row, reason?: string, poli
 export function memoryResult<T extends Row>(node: T) {
   const { versions, ...result } = node;
   return result;
-}
-export function markSettingsStale(novel: Pick<Novel, 'nodes' | 'edges'>, chapterId: string, actor: Row, policy = defaultHistoryPolicy) {
-  for (const entity of staleMemoryEntities(novel, chapterId)) {
-    const setting = own(novel.nodes, entity.id);
-    if (setting) ensureMemoryVersions(entity, actor);
-    entity.status = 'stale';
-    touch(entity);
-    if (setting) appendMemoryVersion(entity, actor, '来源正文或依赖已变化，设定待核对', policy);
-  }
 }
 function sources(novel: Novel, values: unknown = []) {
   if (!Array.isArray(values)) fail('INVALID_INPUT', 'sources 必须是数组');
@@ -112,23 +102,4 @@ export function memoryFields(args: Row, novel: Novel, creating = false, optional
     }
   }
   return result;
-}
-
-export function checkMemorySources(novel: Novel, entity: Row) {
-  if (entity.status !== 'active') return;
-  if (memorySourcesStale(novel, entity)) {
-    fail('STALE_SOURCE', '来源正文或依赖记忆已变化；请核对后更新来源版本再标记为有效');
-  }
-}
-
-export function memorySourcesStale(novel: Novel, entity: Row) {
-  return (
-    entity.sources.some(
-      (s: { chapterId: string; revision: number }) =>
-        novel.chapters[s.chapterId]?.deleted || novel.chapters[s.chapterId]?.revision !== s.revision,
-    ) ||
-    entity.dependsOn.some(
-      (id: string) => !own(novel.nodes, id) || novel.nodes[id].status === 'stale' || novel.nodes[id].deleted,
-    )
-  );
 }

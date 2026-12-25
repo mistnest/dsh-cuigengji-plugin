@@ -16,7 +16,7 @@ import { catalog, copy, counts, fail, hash, checkIds, own } from '../../workspac
 import { dataPackage, selectProjects, type Slice } from '../../workspace/transfer/packages.ts';
 import { recognize, inspection, type Recognized } from '../../workspace/transfer/recognize.ts';
 import { copyInto, copyWork, extractCreativeMemory } from '../../workspace/transfer/copy.ts';
-import { memoryText } from '../../workspace/creative-memory/document.ts';
+import { memoryItems, memoryText } from '../../workspace/creative-memory/document.ts';
 import { validateSharedPlans } from '../../workspace/novels/legacy/legacy.ts';
 
 interface Plan {
@@ -68,13 +68,12 @@ export class TransferService {
     const value = this.validate(recognize(file, options));
     if (options.intent === 'preset')
       return inspection({ ...value, kind: 'preset', projects: value.projects.filter((n) => n.preset), restorable: false });
-    if (options.intent === 'creativeMemory')
-      return inspection({
-        ...value,
-        kind: 'preset',
-        projects: value.projects.filter((n) => n.preset || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim())),
-        restorable: false,
-      });
+    if (options.intent === 'creativeMemory') {
+      const projects=value.projects.filter(n=>n.memoryCollection? n.memoryCollection.items.length :
+        typeof n.creativeMemory==='string'?n.creativeMemory.trim():n.preset);
+      const info=inspection({...value,kind:'preset',projects,restorable:false});
+      return {...info,memorySources:projects.map(n=>({id:n.id,name:n.title,items:memoryItems(n)}))};
+    }
     if (options.intent === 'memory')
       return inspection({
         ...value,
@@ -124,7 +123,7 @@ export class TransferService {
       intent === 'preset'
         ? value.projects.find((n) => n.preset)
         : intent === 'creativeMemory'
-          ? value.projects.find((n) => n.preset || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim()))
+          ? value.projects.find((n) => n.preset || n.memoryCollection?.items.length || (typeof n.creativeMemory === 'string' && n.creativeMemory.trim()))
           : intent === 'memory'
             ? value.projects.find(
                 (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0,
@@ -464,16 +463,26 @@ export class TransferService {
           content: JSON.stringify(dataPackage(slice, selection.kind as 'works'), null, 2),
         };
       const n = slice.projects[0],
+        originalNovel = state.novels[n.id],
+        fullEntries = originalNovel ? catalog([originalNovel]).books[0].chapters : catalog([n]).books[0].chapters,
+        fullIndex = new Map(fullEntries.map((entry, idx) => [entry.id, idx + 1])),
         entries = catalog([n]).books[0].chapters;
       const sections = entries.map((entry, i) => {
         const ch = n.chapters[entry.id],
-          title = ch.title.replace(/[\r\n]/g, ' ');
-        return `${format === 'md' ? '## ' + title : /^第[零〇一二三四五六七八九十百千万两\d]+[章节回]/.test(title) ? title : `第${i + 1}章 ${title}`}\n\n${ch.content}`;
+          title = ch.title.replace(/[\r\n]/g, ' '),
+          number = fullIndex.get(entry.id) ?? i + 1;
+        return `${format === 'md' ? '## ' + title : /^第[零〇一二三四五六七八九十百千万两\d]+[章节回]/.test(title) ? title : `第${number}章 ${title}`}\n\n${ch.content}`;
       });
       const content =
         (format === 'md' ? `# ${n.title.replace(/[\r\n]/g, ' ')}\n\n` : '') + sections.join('\n\n');
+      const totalActive = fullEntries.length;
+      const suffix = entries.length === 1 && totalActive > 1
+        ? n.chapters[entries[0].id].title.replace(/[<>:"/\\|?*\u0000-\u001f\r\n]/g, '-').trim().slice(0, 60) || '单章正文'
+        : entries.length < totalActive
+          ? `正文(${entries.length}章)`
+          : '正文';
       return {
-        filename: `${name}-正文.${format}`,
+        filename: `${name}-${suffix}.${format}`,
         mime: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8',
         content: '\uFEFF' + content + '\n',
       };

@@ -3,7 +3,7 @@ import { catalog, copy, counts, fail, hash, checkIds, own } from "../../workspac
 import { dataPackage, selectProjects } from "../../workspace/transfer/packages.js";
 import { recognize, inspection } from "../../workspace/transfer/recognize.js";
 import { copyInto, copyWork, extractCreativeMemory } from "../../workspace/transfer/copy.js";
-import { memoryText } from "../../workspace/creative-memory/document.js";
+import { memoryItems, memoryText } from "../../workspace/creative-memory/document.js";
 import { validateSharedPlans } from "../../workspace/novels/legacy/legacy.js";
 class TransferService {
   store;
@@ -46,13 +46,11 @@ class TransferService {
     const value = this.validate(recognize(file, options));
     if (options.intent === "preset")
       return inspection({ ...value, kind: "preset", projects: value.projects.filter((n) => n.preset), restorable: false });
-    if (options.intent === "creativeMemory")
-      return inspection({
-        ...value,
-        kind: "preset",
-        projects: value.projects.filter((n) => n.preset || typeof n.creativeMemory === "string" && n.creativeMemory.trim()),
-        restorable: false
-      });
+    if (options.intent === "creativeMemory") {
+      const projects = value.projects.filter((n) => n.memoryCollection ? n.memoryCollection.items.length : typeof n.creativeMemory === "string" ? n.creativeMemory.trim() : n.preset);
+      const info = inspection({ ...value, kind: "preset", projects, restorable: false });
+      return { ...info, memorySources: projects.map((n) => ({ id: n.id, name: n.title, items: memoryItems(n) })) };
+    }
     if (options.intent === "memory")
       return inspection({
         ...value,
@@ -87,7 +85,7 @@ class TransferService {
     const mode = input.mode ?? (intentKind ? "copy" : value.restorable ? "restore" : "copy");
     if (!["copy", "restore"].includes(mode) || input.targetId !== void 0 && input.targetId !== null && typeof input.targetId !== "string" || input.title !== void 0 && (typeof input.title !== "string" || !input.title.trim() || input.title.length > 500) || input.presetPolicy !== void 0 && !["append", "replace"].includes(input.presetPolicy))
       fail("\u5BFC\u5165\u65B9\u5F0F\u6216\u76EE\u6807\u65E0\u6548");
-    const defaultNovel = intent === "preset" ? value.projects.find((n) => n.preset) : intent === "creativeMemory" ? value.projects.find((n) => n.preset || typeof n.creativeMemory === "string" && n.creativeMemory.trim()) : intent === "memory" ? value.projects.find(
+    const defaultNovel = intent === "preset" ? value.projects.find((n) => n.preset) : intent === "creativeMemory" ? value.projects.find((n) => n.preset || n.memoryCollection?.items.length || typeof n.creativeMemory === "string" && n.creativeMemory.trim()) : intent === "memory" ? value.projects.find(
       (n) => Object.values(n.nodes).some((m) => !m.deleted) || Object.keys(n.memoryGroups || {}).length > 0
     ) : intent === "planning" ? value.projects.find((n) => Boolean(n.planning || n.plan)) : intent === "chapters" ? value.projects.find((n) => Object.values(n.chapters).some((c) => !c.deleted)) : value.projects[0];
     const selection = input.selection ?? {
@@ -350,18 +348,20 @@ class TransferService {
           mime: "application/json",
           content: JSON.stringify(dataPackage(slice, selection.kind), null, 2)
         };
-      const n = slice.projects[0], entries = catalog([n]).books[0].chapters;
+      const n = slice.projects[0], originalNovel = state.novels[n.id], fullEntries = originalNovel ? catalog([originalNovel]).books[0].chapters : catalog([n]).books[0].chapters, fullIndex = new Map(fullEntries.map((entry, idx) => [entry.id, idx + 1])), entries = catalog([n]).books[0].chapters;
       const sections = entries.map((entry, i) => {
-        const ch = n.chapters[entry.id], title = ch.title.replace(/[\r\n]/g, " ");
-        return `${format === "md" ? "## " + title : /^第[零〇一二三四五六七八九十百千万两\d]+[章节回]/.test(title) ? title : `\u7B2C${i + 1}\u7AE0 ${title}`}
+        const ch = n.chapters[entry.id], title = ch.title.replace(/[\r\n]/g, " "), number = fullIndex.get(entry.id) ?? i + 1;
+        return `${format === "md" ? "## " + title : /^第[零〇一二三四五六七八九十百千万两\d]+[章节回]/.test(title) ? title : `\u7B2C${number}\u7AE0 ${title}`}
 
 ${ch.content}`;
       });
       const content = (format === "md" ? `# ${n.title.replace(/[\r\n]/g, " ")}
 
 ` : "") + sections.join("\n\n");
+      const totalActive = fullEntries.length;
+      const suffix = entries.length === 1 && totalActive > 1 ? n.chapters[entries[0].id].title.replace(/[<>:"/\\|?*\u0000-\u001f\r\n]/g, "-").trim().slice(0, 60) || "\u5355\u7AE0\u6B63\u6587" : entries.length < totalActive ? `\u6B63\u6587(${entries.length}\u7AE0)` : "\u6B63\u6587";
       return {
-        filename: `${name}-\u6B63\u6587.${format}`,
+        filename: `${name}-${suffix}.${format}`,
         mime: format === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8",
         content: "\uFEFF" + content + "\n"
       };

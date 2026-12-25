@@ -1,31 +1,14 @@
-import {staleMemoryEntities} from './rules/invalidation.ts';
 import {settingEdits} from './batch.ts';
 import type {BookReads, Row} from '../operations/record-reader.ts';
 
-const affectsSources = new Set(['chapter.update', 'chapter.replace', 'chapter.restore', 'chapter.delete', 'volume.delete']);
-
 export async function loadSettingIndexes(action: string, read: Pick<BookReads, 'memoryIndex' | 'section'>) {
   const graph = action.startsWith('graph.');
-  const relations = graph || action.startsWith('edge.') || affectsSources.has(action) || ['novel.get', 'context.get'].includes(action);
+  const relations = graph || action.startsWith('edge.') || ['novel.get', 'context.get'].includes(action);
   if (relations || action.startsWith('planning.') || action.startsWith('variables.') || ['novel.handoff', 'tavern.import'].includes(action)) {
     await read.memoryIndex();
   }
   if (relations) await read.section('edges');
   if (graph || ['novel.get', 'tavern.import'].includes(action)) await read.section('memoryGroups');
-}
-
-function editedChapters(novel: Row, action: string, args: Row): string[] {
-  if (action === 'chapter.replace') {
-    return (Object.values(novel.chapters) as Row[])
-      .filter(chapter => !chapter.deleted && (args.chapterId === undefined || args.chapterId === chapter.id))
-      .map(chapter => chapter.id);
-  }
-  if (action === 'volume.delete') {
-    return (Object.values(novel.chapters) as Row[])
-      .filter(chapter => !chapter.deleted && chapter.volumeId === args.volumeId && args.chapterPolicy === 'delete')
-      .map(chapter => chapter.id);
-  }
-  return [args.chapterId];
 }
 
 export async function loadSettingRecords(novel: Row, action: string, args: Row, read: Pick<BookReads, 'node' | 'nodeHistory'>) {
@@ -34,14 +17,6 @@ export async function loadSettingRecords(novel: Row, action: string, args: Row, 
   if (action === 'graph.workspace.ensure' && Object.keys(novel.memoryPages || {}).length) {
     for (const [id, node] of Object.entries(novel.nodes) as [string, Row][]) {
       if (node.pageId) nodeIds.add(id);
-    }
-  }
-  // Text edits and chapter recycling can change the validity of setting sources.
-  if (affectsSources.has(action)) {
-    for (const chapterId of editedChapters(novel, action, args)) {
-      for (const entity of staleMemoryEntities(novel, chapterId)) {
-        if (Object.hasOwn(novel.nodes, entity.id)) nodeIds.add(entity.id);
-      }
     }
   }
   if (['graph.get', 'graph.update', 'graph.delete', 'graph.restore', 'graph.history', 'graph.version.pin', 'graph.version.pin', 'graph.continue', 'graph.directory.move'].includes(action)) {
@@ -64,7 +39,7 @@ export async function loadSettingRecords(novel: Row, action: string, args: Row, 
   }
 
   for (const id of nodeIds) await read.node(id);
-  if (affectsSources.has(action) || [
+  if ([
     'graph.workspace.ensure', 'graph.update', 'graph.updateMany', 'graph.delete', 'graph.remove', 'graph.restore', 'graph.history', 'graph.version.pin',
     'graph.layout', 'graph.arrange', 'graph.move', 'graph.directory.move', 'graph.group.create', 'graph.group.delete',
   ].includes(action)) {
