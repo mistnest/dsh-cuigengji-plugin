@@ -164,6 +164,7 @@ async function prepare() {
   state={schemaVersion:1,...release,sourceCommit:src.commit,sha256:null,checks:{},
     desktopExe:resolve(desktopExe),...(oldDesktopExe?{oldDesktopExe:resolve(oldDesktopExe)}:{}),...(registry?{acceptanceRegistry:registry}:{}),dshBaseline:pkg.engines.dsh,startedAt:new Date().toISOString(),github:{published:false},npm:{published:false},market:{}};
   await save();
+  await run('npm',['run','check:lockfile']); state.checks.lockfile=true;
   await run('npm',['test']); state.checks.unitTests=true;
   await run('npm',['run','typecheck']); state.checks.typecheck=true;
   await run('npm',['run','build']); await run('npm',['run','check:build']); state.checks.build=true;

@@ -45,6 +45,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check:build": "node scripts/build.mjs --check",
+    "check:lockfile": "node scripts/check-lockfile.mjs",
     "pack:release": "npm run typecheck && npm run build && npm run check:build && npm pack --ignore-scripts",
     "release": "node scripts/release.mjs",
     "typecheck": "tsc --noEmit",
