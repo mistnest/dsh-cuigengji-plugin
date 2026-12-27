@@ -33,19 +33,11 @@ jobs:
           node scripts/audit-release.mjs "$RUNNER_TEMP/cuigengji-pack.json"
 
   storage-kernel:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: node --test tests/storage-lock.test.js tests/snapshot-consistency.test.js
-
-  storage-kernel-macos:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

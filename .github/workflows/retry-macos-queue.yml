@@ -1,0 +1,36 @@
+name: Retry queued macOS runner cancellations
+
+on:
+  workflow_run:
+    workflows: ['Check source and installation files']
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry-if-queue-cancelled:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun failed jobs when failure was solely a runner-queue cancellation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {execFileSync} from 'node:child_process';
+          const {RUN_ID, RUN_ATTEMPT, REPO} = process.env;
+          const payload = JSON.parse(execFileSync('gh', ['api', `repos/${REPO}/actions/runs/${RUN_ID}/jobs`], {encoding: 'utf8'}));
+          const bad = (payload.jobs || []).filter(j => j.conclusion !== 'success' && j.conclusion !== 'skipped');
+          const queueOnly = bad.length > 0 && bad.every(j => j.conclusion === 'cancelled' && (!j.steps || j.steps.length === 0));
+          if (!queueOnly) {
+            console.log(`Run ${RUN_ID} had real job failures (${bad.map(j => `${j.name}:${j.conclusion}`).join(', ')}); not retrying.`);
+            process.exit(0);
+          }
+          console.log(`Run ${RUN_ID} attempt ${RUN_ATTEMPT} failed solely due to runner queue cancellation (${bad.map(j => j.name).join(', ')}); scheduling rerun-failed-jobs.`);
+          await new Promise(r => setTimeout(r, 15000));
+          execFileSync('gh', ['api', '--method', 'POST', `repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs`], {stdio: 'inherit'});
+          NODE

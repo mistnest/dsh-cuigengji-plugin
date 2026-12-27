@@ -47,7 +47,7 @@ async function run(bin,args,{inherit=false,timeout=900000,quiet=false,input}={})
     });
   });
 }
-const TRANSIENT_NET=/(?:EOF|unexpected eof|connection reset|ECONNRESET|TLS handshake|SSL\/TLS|schannel:|Recv failure|ETIMEDOUT|timed out)/i;
+const TRANSIENT_NET=/(?:EOF|unexpected eof|connection reset|ECONNRESET|TLS handshake|SSL\/TLS|schannel:|Recv failure|ETIMEDOUT|timed out|wsarecv|forcibly closed)/i;
 const retryNetwork=async(task,attempts=8)=>{
   for (let i=1;;i++) {
     try {return await task();}
@@ -108,16 +108,27 @@ async function acquireLock() {
   await writeFile(join(lock,'owner.json'),JSON.stringify({pid:process.pid,hostname:(await import('node:os')).hostname()}));
 }
 async function waitWorkflow(name,allowDispatch=false) {
-  const started=Date.now(); let dispatched=false;
-  while (Date.now()-started<45*60*1000) {
+  const started=Date.now(); let dispatched=false, queueRetries=0;
+  while (Date.now()-started<60*60*1000) {
     const rows=await jsonGH('run','list','--workflow',name,'--limit','30','--json','databaseId,headSha,status,conclusion,url,createdAt');
     const current=rows.find(row=>row.headSha===state.sourceCommit);
     if (current) {
       if (current.status==='completed') {
+        const jobs=await api(`repos/${REPOSITORY}/actions/runs/${current.databaseId}/jobs`);
         if (name===WORKFLOW) {
-          const jobs=await api(`repos/${REPOSITORY}/actions/runs/${current.databaseId}/jobs`);
           if (jobs.jobs.some(job=>job.steps.some(step=>step.name==='Publish using npm trusted publishing' && step.conclusion==='success'))) {
             state.npm={...state.npm,uploadAccepted:true,workflow:current}; await save();
+          }
+        }
+        if (current.conclusion!=='success') {
+          const bad=(jobs.jobs||[]).filter(job=>job.conclusion!=='success'&&job.conclusion!=='skipped');
+          const queueOnly=bad.length>0&&bad.every(job=>job.conclusion==='cancelled'&&(!job.steps||job.steps.length===0));
+          if (queueOnly && queueRetries<4) {
+            queueRetries++;
+            console.log(`${name} ${current.databaseId}: runner queue cancelled (${bad.map(j=>j.name).join(', ')}), retrying failed jobs (${queueRetries}/4)...`);
+            try {await gh('run','rerun',String(current.databaseId),'--failed');} catch {}
+            await new Promise(done=>setTimeout(done,15000));
+            continue;
           }
         }
         assert.equal(current.conclusion,'success',`Workflow failed or was skipped: ${current.url}`); return current;
@@ -128,7 +139,7 @@ async function waitWorkflow(name,allowDispatch=false) {
     }
     await new Promise(done=>setTimeout(done,15000));
   }
-  throw new Error(`${name} did not finish in 45 minutes. Inspect the existing run and resume verification; do not repack or repeat an accepted upload`);
+  throw new Error(`${name} did not finish in 60 minutes. Inspect the existing run and resume verification; do not repack or repeat an accepted upload`);
 }
 async function native(spec,label,oldPackage) {
   const report=join(dir,`${label}.json`);
