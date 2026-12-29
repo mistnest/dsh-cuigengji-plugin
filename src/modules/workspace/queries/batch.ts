@@ -41,12 +41,9 @@ export function readBatch(novel: Row, items: ReadItem[]) {
                 summary: record.summary,
                 type: record.type,
                 status: record.status,
-                factType: record.factType,
                 storyTime: record.storyTime,
                 aliases: record.aliases,
-                knownBy: record.knownBy,
                 sources: record.sources,
-                dependsOn: record.dependsOn,
               }
             : kind === 'planning'
               ? { title: record.title, summary: record.summary, status: record.status }

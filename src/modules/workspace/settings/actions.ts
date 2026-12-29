@@ -14,6 +14,7 @@ import { settingLayout } from './layout.ts';
 import { relationAction } from './relations.ts';
 import { cas, clone, fail, get, own, record, text, touch } from '../operations/records.ts';
 import {
+  agentMemoryResult,
   appendMemoryVersion,
   ensureMemoryVersions,
   memoryFields,
@@ -63,7 +64,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
     return result;
   }
   if (action === 'graph.pages' || action.startsWith('graph.page.')) return memoryPageAction(n, action, a);
-  if (action === 'graph.list') return settingRows(n, a);
+  if (action === 'graph.list') return settingRows(n, a, actor.kind === 'agent');
   if (action === 'graph.groups' || action.startsWith('graph.group.') || action === 'graph.move') {
     const before = new Map(Object.values(n.nodes).map((node) => [node.id, node.revision]));
     const result = memoryGroupAction(n, action, a);
@@ -83,7 +84,8 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
     return result;
   }
   if (action === 'graph.get') {
-    const result = withSourceWarnings(n, memoryResult(get(n.nodes, a.nodeId, '节点')));
+    const project = actor.kind === 'agent' ? agentMemoryResult : memoryResult;
+    const result = withSourceWarnings(n, project(get(n.nodes, a.nodeId, '节点')));
     if (n.variables?.enabled && (actor.kind === 'agent' || a.resolveVariables === true)) {
       const rendered = variableAction(
         n,
@@ -147,7 +149,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
       to: a.side === 'in' ? source.id : node.id,
       name: '',
       content: '',
-    });
+    }, actor);
     return { node, edge };
   }
   if (action === 'graph.create') {
@@ -179,7 +181,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
     Object.assign(v, { versions: [memoryVersion(v, actor, a.reason || '创建设定')] });
     n.nodes[v.id] = v;
     touch(n);
-    return memoryResult(v);
+    return actor.kind === 'agent' ? agentMemoryResult(v) : memoryResult(v);
   }
   if (action === 'graph.update' || action === 'graph.delete' || action === 'graph.restore') {
     const v = get(n.nodes, a.nodeId, '节点');
@@ -279,7 +281,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
       touch(n);
     }
     return {
-      ...memoryResult(v),
+      ...(actor.kind === 'agent' ? agentMemoryResult(v) : memoryResult(v)),
       changed,
       changedFields,
       previousRevision,
@@ -323,7 +325,7 @@ export function settingsAction(n: Novel, action: string, a: Row, actor: Row, pol
     const edges = Object.values(n.edges)
       .filter((e) => !e.deleted && mapping[e.from] && mapping[e.to])
       .map((e) =>
-        relationAction(n, 'edge.create', { ...clone(e), from: mapping[e.from], to: mapping[e.to] }),
+        relationAction(n, 'edge.create', { ...clone(e), from: mapping[e.from], to: mapping[e.to] }, actor),
       );
     return { nodes, edges };
   }

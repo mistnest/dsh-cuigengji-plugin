@@ -345,4 +345,35 @@ import {groupTrail} from '../src/modules/workspace/cards/directory/groups.ts';
    const seed=(await run('planning.get',{nodeId:tx.mapping.seed})).node;
    assert.equal(seed.status,'selected');assert.deepEqual(seed.chapterRefs,[]);
   });
+
+  test('setting cards and edges match author-visible metadata for agents while keeping legacy human cleanup',async t=>{
+   const {run,apply,novel}=await setup(t);
+   const agent={kind:'agent',sessionId:'writer'};
+   await run('binding.set',{novelId:novel.id},agent);
+   const fresh=await run('graph.create',{type:'character_card',name:'阿青',content:'正文角色'});
+   assert.equal(fresh.factType,'fact');
+   const legacy=await run('graph.create',{type:'world_entry',name:'密信',content:'A 已知晓全部内容',status:'active',factType:'plan',knownBy:[fresh.id],dependsOn:[fresh.id]});
+   const edge=await run('edge.create',{from:fresh.id,to:legacy.id,name:'知晓',content:'已阅读密信',status:'unconfirmed',factType:'plan',knownBy:[fresh.id]});
+   const tx=await apply([{op:'node.create',ref:'scene',value:{title:'摊牌',memoryRefs:[legacy.id]}}]);
+
+   // Agent views never see hidden metadata or get filtered by legacy factType/knownBy.
+   const agentNode=await run('graph.get',{nodeId:legacy.id},agent);
+   for(const hidden of ['factType','knownBy','dependsOn']) assert.equal(Object.hasOwn(agentNode,hidden),false);
+   const listed=(await run('graph.list',{},agent)).find(n=>n.id===legacy.id);
+   for(const hidden of ['factType','knownBy','dependsOn']) assert.equal(Object.hasOwn(listed,hidden),false);
+   const agentEdge=await run('edge.get',{edgeId:edge.id},agent);
+   assert.equal(agentEdge.name,'知晓');assert.equal(agentEdge.content,'已阅读密信');
+   for(const hidden of ['summary','status','factType','storyTime','aliases','knownBy','dependsOn','sources']) assert.equal(Object.hasOwn(agentEdge,hidden),false);
+   const linked=(await run('planning.get',{nodeId:tx.mapping.scene},agent)).resources.items[0];
+   assert.equal(Object.hasOwn(linked,'factType'),false);
+   const batch=(await run('context.readMany',{items:[{kind:'setting',id:legacy.id}]},agent)).items[0];
+   for(const hidden of ['factType','knownBy','dependsOn']) assert.equal(Object.hasOwn(batch,hidden),false);
+   const ctx=await run('context.get',{nodeIds:[legacy.id],povNodeId:'other-pov'},agent);
+   assert.equal(ctx.items.some(item=>item.id===legacy.id),true);
+
+   // Human workbench can still see legacy knownBy and clear it cleanly.
+   assert.deepEqual((await run('graph.get',{nodeId:legacy.id})).knownBy,[fresh.id]);
+   const cleared=await run('graph.update',{nodeId:legacy.id,expectedRevision:legacy.revision,knownBy:[],requestId:randomUUID()});
+   assert.deepEqual(cleared.knownBy,[]);
+  });
 }

@@ -1,17 +1,20 @@
 import { cas, fail, get } from "../operations/records.js";
 import { errorInfo } from "../../../platform/errors.js";
 import { validateMemoryMutation } from "./rules/edit.js";
-const editableCardFields = [
+const visibleCardFields = [
   "name",
   "summary",
   "content",
   "patch",
   "storyTime",
   "status",
-  "factType",
   "aliases",
+  "sources"
+];
+const editableCardFields = [
+  ...visibleCardFields,
+  "factType",
   "knownBy",
-  "sources",
   "dependsOn"
 ];
 function settingEdits(args) {
@@ -71,5 +74,6 @@ function updateCards(novel, args, update) {
 export {
   editableCardFields,
   settingEdits,
-  updateCards
+  updateCards,
+  visibleCardFields
 };

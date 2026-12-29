@@ -23,11 +23,9 @@ function contentWrites(batch, external, reads) {
     storyTime: opt,
     aliases: z.array(text).optional(),
     status: z.enum(["active", "stale", "unconfirmed", "retired"]).optional(),
-    factType: z.enum(["fact", "belief", "misunderstanding", "unconfirmed", "plan"]).optional(),
-    knownBy: z.array(text).optional(),
-    dependsOn: z.array(key).optional(),
     ...manuscript ? { sources } : {}
   };
+  const relation = { name: opt, content: opt };
   const edit = { ...card, nodeId: key, expectedRevision, patch };
   const plan = {
     title: opt,
@@ -74,8 +72,8 @@ function contentWrites(batch, external, reads) {
     groupId: id.nullable(),
     members: z.array(z.strictObject({ id: key, expectedRevision })).min(1).max(200)
   });
-  add("edge.create", "settings", "\u65B0\u5EFA\u8BBE\u5B9A\u5173\u7CFB\u3002", { ...card, from: key, to: key });
-  add("edge.update", "settings", "\u4FEE\u6539\u8BBE\u5B9A\u5173\u7CFB\u3002", { ...card, from: key.optional(), to: key.optional(), edgeId: key, expectedRevision });
+  add("edge.create", "settings", "\u65B0\u5EFA\u8BBE\u5B9A\u5173\u7CFB\u3002", { ...relation, from: key, to: key });
+  add("edge.update", "settings", "\u4FEE\u6539\u8BBE\u5B9A\u5173\u7CFB\u3002", { ...relation, from: key.optional(), to: key.optional(), edgeId: key, expectedRevision });
   if (!batch) add("edge.delete", "settings", "\u8F6F\u5220\u9664\u4E00\u6761\u8BBE\u5B9A\u5173\u7CFB\u5E76\u4FDD\u7559\u4E24\u7AEF\u8BBE\u5B9A\u5361\uFF0C\u987B\u63D0\u4F9B expectedRevision \u548C confirm:true\u3002", {
     edgeId: id,
     expectedRevision: revision,

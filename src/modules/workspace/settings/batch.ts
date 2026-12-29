@@ -4,17 +4,21 @@ import { cas, fail, get } from '../operations/records.ts';
 import { errorInfo } from '../../../platform/errors.ts';
 import { validateMemoryMutation } from './rules/edit.ts';
 
-export const editableCardFields = [
+export const visibleCardFields = [
   'name',
   'summary',
   'content',
   'patch',
   'storyTime',
   'status',
-  'factType',
   'aliases',
-  'knownBy',
   'sources',
+] as const;
+
+export const editableCardFields = [
+  ...visibleCardFields,
+  'factType',
+  'knownBy',
   'dependsOn',
 ] as const;
 export function settingEdits(args: Row): Row[] {

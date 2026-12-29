@@ -37,7 +37,7 @@ export const presetArgsSchema = { type: 'object', additionalProperties: true, pr
   } },
   requestId: { type: 'string', description: '写入的唯一请求标识；仅原样重试复用' }, reason: { type: 'string' },
   chapterId: { type: 'string' }, chapterRevision: { type: 'integer' }, position: { type: 'string', enum: ['start', 'end'] },
-  includeChapters: { type: 'boolean' }, nodeIds: { type: 'array', items: { type: 'string' } }, povNodeId: { type: 'string' },
+  includeChapters: { type: 'boolean' }, nodeIds: { type: 'array', items: { type: 'string' } },
 } };
 export const presetJsonSchema = jsonSchema({...presetArgsSchema,properties:{...presetArgsSchema.properties,items:readItemsSchema}});
 export const presetActionDescription = (action: string) => (({

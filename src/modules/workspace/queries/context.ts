@@ -39,15 +39,14 @@ export function readContext(n: Row, a: Row) {
   if (!Array.isArray(nodeIds)) fail('INVALID_INPUT', 'nodeIds 必须是数组');
   for (const id of nodeIds) {
     const node = get<Row>(n.nodes, id, '节点');
-    if (memoryVisible(n, node, current, a.povNodeId)) add('memory', node, node.content || node.summary);
+    if (memoryVisible(n, node, current)) add('memory', node, node.content || node.summary);
   }
   return { novelId: n.id, title: n.title, usedChars: items.reduce((sum,item)=>sum+item.content.length,0), items, omitted,
     staleMemory: Object.values<Row>(n.nodes).filter(v => !v.deleted && v.status === 'stale').slice(0, 100).map(v => ({ id: v.id, name: v.name.slice(0, 200), sources: v.sources.slice(0, 10) })) };
 }
 
-function memoryVisible(novel: Row, node: Row, current: Row | null, povNodeId?: string) {
-  if (node.deleted || node.status !== 'active' || node.factType === 'plan') return false;
+function memoryVisible(novel: Row, node: Row, current: Row | null) {
+  if (node.deleted || node.status !== 'active') return false;
   if (current && node.sources.some((s: Row) => novel.chapters[s.chapterId]?.order > current.order)) return false;
-  if (povNodeId && node.knownBy.length && !node.knownBy.includes(povNodeId)) return false;
   return true;
 }

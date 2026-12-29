@@ -46,7 +46,6 @@ const nodeFields = [
   'groupId',
   'aliases',
   'storyTime',
-  'factType',
   'status',
 ] as const;
 
@@ -153,6 +152,21 @@ export function NodeEditor({
     );
 
   const knownNames = (value.knownBy || []).map((id) => ({ id, name: referenceName(id) || '设定角色' }));
+  const clearLegacyMeta = (field: 'knownBy' | 'sources', reason: string) => {
+    if (!value.id || busy || dirty || value.deleted) return;
+    void run(async () => {
+      const next = await call('graph.update', {
+        novelId,
+        nodeId: value.id,
+        expectedRevision: base.revision,
+        [field]: [],
+        requestId: crypto.randomUUID(),
+        reason,
+      });
+      accept(next);
+      saved(next);
+    });
+  };
 
   return (
     <div className="entry-document" onKeyDown={(e) => saveShortcut(e, save)}>
@@ -372,30 +386,59 @@ export function NodeEditor({
       )}
       {children}
       {(knownNames.length > 0 || (value.sources && value.sources.length > 0)) && (
-        <section className="detail-meta-section" aria-label="知情范围与正文依据">
+        <section className="detail-meta-section" aria-label="旧版知情角色与正文依据">
           {knownNames.length > 0 && (
             <div className="detail-pill-group">
-              <span>知情角色</span>
+              <span>旧版知情角色</span>
               {knownNames.map((item) => (
                 <span key={item.id} className="detail-chip">
                   <Icon name="person" />
                   <span>{item.name}</span>
                 </span>
               ))}
+              {value.id && !value.deleted && (
+                <button
+                  type="button"
+                  className="detail-meta-clear"
+                  disabled={busy || dirty}
+                  title={dirty ? '请先保存当前修改' : '清除该卡残留的旧版知情角色标记'}
+                  onClick={() => clearLegacyMeta('knownBy', '清除旧版知情角色标记')}
+                >
+                  清除
+                </button>
+              )}
             </div>
           )}
-          {value.sources?.map((src, idx) => (
-            <ChapterEvidence
-              key={src.chapterId+':'+src.revision+':'+idx}
-              call={call}
-              novelId={novelId}
-              onChapter={onChapter}
-              source={src}
-              title={chapters.find((c) => c.id === src.chapterId)?.title}
-              note={fresh.value?.sourceWarnings?.some(w=>w.chapterId===src.chapterId && w.savedRevision===src.revision)
-                ? '对应正文有更新' : undefined}
-            />
-          ))}
+          {value.sources && value.sources.length > 0 && (
+            <>
+              <div className="detail-pill-group detail-meta-header">
+                <span>正文依据</span>
+                {value.id && !value.deleted && (
+                  <button
+                    type="button"
+                    className="detail-meta-clear"
+                    disabled={busy || dirty}
+                    title={dirty ? '请先保存当前修改' : '清除正文依据关联'}
+                    onClick={() => clearLegacyMeta('sources', '清除正文依据关联')}
+                  >
+                    清除依据
+                  </button>
+                )}
+              </div>
+              {value.sources.map((src, idx) => (
+                <ChapterEvidence
+                  key={src.chapterId+':'+src.revision+':'+idx}
+                  call={call}
+                  novelId={novelId}
+                  onChapter={onChapter}
+                  source={src}
+                  title={chapters.find((c) => c.id === src.chapterId)?.title}
+                  note={fresh.value?.sourceWarnings?.some(w=>w.chapterId===src.chapterId && w.savedRevision===src.revision)
+                    ? '对应正文有更新' : undefined}
+                />
+              ))}
+            </>
+          )}
         </section>
       )}
       {conflictDialog}

@@ -104,6 +104,9 @@ body[data-ds-dark-theme] .cuigengji .detail-status-pill.status-idea {color:#eba0
 /* Evidence & linked references strip */
 .cuigengji .detail-meta-section {margin-top:18px;padding-top:14px;border-top:1px solid color-mix(in srgb,var(--cg-line) 65%,transparent);display:grid;gap:10px;}
 .cuigengji .detail-pill-group {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--cg-muted);}
+.cuigengji .detail-meta-header {justify-content:space-between;}
+.cuigengji .detail-meta-clear {margin-left:auto;min-height:24px;padding:2px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--cg-muted);font-size:11.5px;transition:color 130ms,background 130ms,border-color 130ms;}
+.cuigengji .detail-meta-clear:hover:not(:disabled) {color:var(--cg-ink);background:var(--cg-wash);border-color:var(--cg-line);}
 .cuigengji .detail-ref-pill {display:inline-flex;align-items:center;gap:4px;min-height:26px;padding:3px 9px;border:1px solid var(--cg-line);border-radius:999px;background:var(--cg-card);color:var(--cg-ink);font-size:12px;transition:border-color 140ms,background 140ms,color 140ms;}
 .cuigengji .detail-ref-pill:hover {border-color:var(--cg-accent);background:var(--cg-wash);color:var(--cg-accent);}
 .cuigengji .detail-ref-pill .app-icon {width:12px;height:12px;color:var(--cg-muted);}

@@ -1,8 +1,8 @@
-import {editableCardFields} from '../../workspace/settings/batch.ts';
+import {visibleCardFields} from '../../workspace/settings/batch.ts';
 import {nativeValueSchema} from './schema-format.ts';
 import {imageArgsProperties,imageActionDescription} from './image-schema.ts';
 
-export const memoryToolDescription = '查找、补充、纠正和删除当前作品的设定。先 graph.list {query?,type?,groupId?} 定位原卡，再 graph.get {nodeId} 读当前 content/revision。已有对象用 graph.update {nodeId,expectedRevision,patch:{oldText,newText},summary?,requestId} 局部替换，newText:"" 删除卡内描述；整卡重写用 content，与 patch 二选一。作者授权的编辑可删冗余、替换旧设定和重组段落，受影响的摘要一起改，只有独立新对象才 graph.create。同一决定改多张原卡，用 graph.updateMany {updates:[{nodeId,expectedRevision,patch?,summary?,...}],requestId} 一起提交。更新返回 changed/changedFields；false 为未变化，不增版本；保存后核验结果再报告。删整卡用 graph.delete {nodeId,expectedRevision,confirm:true,requestId}，批量用 graph.remove 的 members；软删除及相连边有历史可追溯，retired 仍可检索，不代替删除。删除一条关系用 edge.delete。文件夹 graph.groups 返回完整 path；graph.group.create/update/delete 管理嵌套目录，删夹时内容上移。graph.move {groupId,members:[{id,expectedRevision}]} 调整归属，graph.arrange 整理指定卡片。旧库可 graph.workspace.ensure 无损归夹。人物 character_card，规则/地点/组织 world_entry；核对 status/factType/sources/knownBy，规划用 memoryRefs 引用原卡。普通读取只用当前设定；作者要求追溯时才 graph.history，历史全文须 revision/includeContent:true，graph.restore 生成新当前版本。每次修改用最新 expectedRevision 和 requestId，冲突重读实际差异。界面浏览不自动填入聊天。';
+export const memoryToolDescription = '查找、补充、纠正和删除当前作品的设定。先 graph.list {query?,type?,groupId?} 定位原卡，再 graph.get {nodeId} 读当前 content/revision。已有对象用 graph.update {nodeId,expectedRevision,patch:{oldText,newText},summary?,requestId} 局部替换，newText:"" 删除卡内描述；整卡重写用 content，与 patch 二选一。作者授权的编辑可删冗余、替换旧设定和重组段落，受影响的摘要一起改，只有独立新对象才 graph.create。同一决定改多张原卡，用 graph.updateMany {updates:[{nodeId,expectedRevision,patch?,summary?,...}],requestId} 一起提交。更新返回 changed/changedFields；false 为未变化，不增版本；保存后核验结果再报告。删整卡用 graph.delete {nodeId,expectedRevision,confirm:true,requestId}，批量用 graph.remove 的 members；软删除及相连边有历史可追溯，retired 仍可检索，不代替删除。删除一条关系用 edge.delete。文件夹 graph.groups 返回完整 path；graph.group.create/update/delete 管理嵌套目录，删夹时内容上移。graph.move {groupId,members:[{id,expectedRevision}]} 调整归属，graph.arrange 整理指定卡片。旧库可 graph.workspace.ensure 无损归夹。人物 character_card，规则/地点/组织 world_entry；核对 status（active/unconfirmed/retired）与卡片正文，人物知情边界、伏笔规划与阶段限制直接写在正文或摘要中，与作者界面所见完全一致；规划用 memoryRefs 引用原卡。普通读取只用当前设定；作者要求追溯时才 graph.history，历史全文须 revision/includeContent:true，graph.restore 生成新当前版本。每次修改用最新 expectedRevision 和 requestId，冲突重读实际差异。界面浏览不自动填入聊天。';
 // MCP uses JSON Schema. DSH's value-schema DSL marks required properties on
 // the property itself; derive that shape below from the same field contract.
 // Optional fields belong to different actions; the domain validates each one.
@@ -30,12 +30,9 @@ const singleCardArgsSchema = {
       newText:{type:'string',description:'替换后的文字；空字符串删除这段描述，保留整张卡'},
     },required:['oldText','newText'],description:'graph.update 的局部替换；按字面匹配，不执行正则。可同时更新 summary 等字段；原文不存在或重复时报 PATCH_CONFLICT'},
     status:{type:'string',enum:['active','stale','unconfirmed','retired'],description:'状态由作者维护，正文变化不自动失效，stale 兼容旧资料；retired 仍可检索，作者要求删除整卡用 graph.delete'},
-    factType:{type:'string',enum:['fact','belief','misunderstanding','unconfirmed','plan']},
     storyTime:{type:'string',description:'设定适用的故事阶段'},
     aliases:{type:'array',items:{type:'string'},description:'别名，更新时整体替换'},
     sources:{type:'array',items:{type:'object',additionalProperties:false,properties:{chapterId:{type:'string'},revision:{type:'integer'}},required:['chapterId','revision']},description:'已保存正文版本引用；作者直接规定的设定无需编造来源'},
-    knownBy:{type:'array',items:{type:'string'},description:'知情角色 ID；更新时整体替换'},
-    dependsOn:{type:'array',items:{type:'string'},description:'依赖的设定 ID；更新时整体替换'},
     includeDeleted:{type:'boolean',description:'graph.list/edge.list 可显式包含软删除项；普通检索默认排除'},
     expectedRevision:{type:'integer',description:'目标资源、关系或文件夹刚读取的版本；批量操作在 members 内逐项提供。image.* 修改使用 image.list 中的配图独立版本；无配图为 0'},
     requestId:{type:'string',description:'一次修改的唯一标识，同一请求原样重试复用'},
@@ -57,7 +54,7 @@ const singleCardArgsSchema = {
 };
 
 const editProperties = Object.fromEntries(
-  (['nodeId','expectedRevision',...editableCardFields] as const).map(key => [key,singleCardArgsSchema.properties[key]])
+  (['nodeId','expectedRevision',...visibleCardFields] as const).map(key => [key,singleCardArgsSchema.properties[key]])
 );
 export const memoryArgsSchema = {...singleCardArgsSchema,properties:{...singleCardArgsSchema.properties,
   updates:{type:'array',minItems:1,maxItems:20,description:'graph.updateMany 同批修改多张已有卡。每项填写 nodeId、expectedRevision 和需要修改的字段。',

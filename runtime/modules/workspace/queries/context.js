@@ -39,7 +39,7 @@ function readContext(n, a) {
   if (!Array.isArray(nodeIds)) fail("INVALID_INPUT", "nodeIds \u5FC5\u987B\u662F\u6570\u7EC4");
   for (const id of nodeIds) {
     const node = get(n.nodes, id, "\u8282\u70B9");
-    if (memoryVisible(n, node, current, a.povNodeId)) add("memory", node, node.content || node.summary);
+    if (memoryVisible(n, node, current)) add("memory", node, node.content || node.summary);
   }
   return {
     novelId: n.id,
@@ -50,10 +50,9 @@ function readContext(n, a) {
     staleMemory: Object.values(n.nodes).filter((v) => !v.deleted && v.status === "stale").slice(0, 100).map((v) => ({ id: v.id, name: v.name.slice(0, 200), sources: v.sources.slice(0, 10) }))
   };
 }
-function memoryVisible(novel, node, current, povNodeId) {
-  if (node.deleted || node.status !== "active" || node.factType === "plan") return false;
+function memoryVisible(novel, node, current) {
+  if (node.deleted || node.status !== "active") return false;
   if (current && node.sources.some((s) => novel.chapters[s.chapterId]?.order > current.order)) return false;
-  if (povNodeId && node.knownBy.length && !node.knownBy.includes(povNodeId)) return false;
   return true;
 }
 export {

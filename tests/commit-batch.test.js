@@ -46,7 +46,7 @@ import {changesProse, MEMORY_ACTIONS} from '../src/modules/access/catalog/action
     const input=[create(),setting(),item('graph.create',{name:'灯船',type:'world_entry',groupId:folder.id},'ship'),
       item('graph.move',{groupId:folder.id,members:[{id:ref('friend')}]}),
       item('edge.create',{from:ref('friend'),to:ref('ship'),name:'在船上'},'edge'),
-      item('edge.update',{edgeId:ref('edge'),summary:'掌灯'}),
+      item('edge.update',{edgeId:ref('edge'),content:'掌灯'}),
       plan([{op:'node.create',ref:'event',value:{title:'初见',status:'written',memoryRefs:[ref('friend')],chapterRefs:[{chapterId:ref('chapter')}]}}]),
       item('creativeMemory.update',{append:'只跟随小雪的视角。',expectedRevision:memory.revision,expectedHash:memory.contentHash}),
       item('annotation.create',{chapterId:ref('chapter'),start:0,end:2,quote:'渡口',content:'地点要更具体。'},'note')];
@@ -62,7 +62,7 @@ import {changesProse, MEMORY_ACTIONS} from '../src/modules/access/catalog/action
     assert.equal(receipt.novelId,novelId);
     assert.equal(receipt.items.length,input.length);
     assert.equal((await run('graph.get',{nodeId:friend.id})).groupId,folder.id);
-    assert.equal((await run('edge.get',{edgeId:edge.id})).summary,'掌灯');
+    assert.equal((await run('edge.get',{edgeId:edge.id})).content,'掌灯');
     assert.equal((await run('graph.get',{nodeId:friend.id})).sources[0].chapterId,chapter.id);
     assert.deepEqual((await run('planning.get',{nodeId:scene.mapping.event})).node.memoryRefs,[friend.id]);
     assert.equal((await run('annotation.list',{chapterId:chapter.id})).items[0].id,receipt.items.at(-1).id);

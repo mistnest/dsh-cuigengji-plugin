@@ -64,8 +64,7 @@ const presetArgsSchema = { type: "object", additionalProperties: true, propertie
   chapterRevision: { type: "integer" },
   position: { type: "string", enum: ["start", "end"] },
   includeChapters: { type: "boolean" },
-  nodeIds: { type: "array", items: { type: "string" } },
-  povNodeId: { type: "string" }
+  nodeIds: { type: "array", items: { type: "string" } }
 } };
 const presetJsonSchema = jsonSchema({ ...presetArgsSchema, properties: { ...presetArgsSchema.properties, items: readItemsSchema } });
 const presetActionDescription = (action) => ({

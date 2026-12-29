@@ -10,7 +10,7 @@ description: 按作者意图写作或续写小说正文，直接写入章节并�
 ## 动笔前快速对齐上下文
 
 1. 定位目标章节，读取当前正文或紧邻前文（长文有 `nextStart` 时带同一 `expectedRevision` 续读所需段落）。没有大纲时直接按作者交代的方向动笔。
-2. 已知本章、出场人物与对应情节卡 ID 时，用 `cuigengji_context` 的 `context.readMany` 一次取回原文；未关联设定时用 `graph.list` 按名字或关键词检索，必要时 `graph.get` / `edge.list` 核对人物现状、关系与知情范围（`knownBy`）。
+2. 已知本章、出场人物与对应情节卡 ID 时，用 `cuigengji_context` 的 `context.readMany` 一次取回原文；未关联设定时用 `graph.list` 按名字或关键词检索，必要时 `graph.get` / `edge.list` 核对人物现状、关系与卡内写明的知情边界。
 3. 遵循已自动提供的本书创作记忆。子 Agent 先 novel.focus，未聚焦时先用 creativeMemory.read 的 effective 视图查目标作品。关键动机或主线走向确实缺失时先简短问清，其余细节自然展开。
 
 ## 写出有质感的场景

@@ -11,6 +11,7 @@ import { settingLayout } from "./layout.js";
 import { relationAction } from "./relations.js";
 import { cas, clone, fail, get, own, record, touch } from "../operations/records.js";
 import {
+  agentMemoryResult,
   appendMemoryVersion,
   ensureMemoryVersions,
   memoryFields,
@@ -55,7 +56,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
     return result;
   }
   if (action === "graph.pages" || action.startsWith("graph.page.")) return memoryPageAction(n, action, a);
-  if (action === "graph.list") return settingRows(n, a);
+  if (action === "graph.list") return settingRows(n, a, actor.kind === "agent");
   if (action === "graph.groups" || action.startsWith("graph.group.") || action === "graph.move") {
     const before = new Map(Object.values(n.nodes).map((node) => [node.id, node.revision]));
     const result = memoryGroupAction(n, action, a);
@@ -72,7 +73,8 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
     return result;
   }
   if (action === "graph.get") {
-    const result = withSourceWarnings(n, memoryResult(get(n.nodes, a.nodeId, "\u8282\u70B9")));
+    const project = actor.kind === "agent" ? agentMemoryResult : memoryResult;
+    const result = withSourceWarnings(n, project(get(n.nodes, a.nodeId, "\u8282\u70B9")));
     if (n.variables?.enabled && (actor.kind === "agent" || a.resolveVariables === true)) {
       const rendered = variableAction(
         n,
@@ -134,7 +136,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
       to: a.side === "in" ? source.id : node.id,
       name: "",
       content: ""
-    });
+    }, actor);
     return { node, edge };
   }
   if (action === "graph.create") {
@@ -160,7 +162,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
     Object.assign(v, { versions: [memoryVersion(v, actor, a.reason || "\u521B\u5EFA\u8BBE\u5B9A")] });
     n.nodes[v.id] = v;
     touch(n);
-    return memoryResult(v);
+    return actor.kind === "agent" ? agentMemoryResult(v) : memoryResult(v);
   }
   if (action === "graph.update" || action === "graph.delete" || action === "graph.restore") {
     const v = get(n.nodes, a.nodeId, "\u8282\u70B9");
@@ -236,7 +238,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
       touch(n);
     }
     return {
-      ...memoryResult(v),
+      ...actor.kind === "agent" ? agentMemoryResult(v) : memoryResult(v),
       changed,
       changedFields,
       previousRevision,
@@ -272,7 +274,7 @@ function settingsAction(n, action, a, actor, policy = defaultHistoryPolicy, batc
       if (gallery) n.cardImages["memory:" + target] = clone(gallery);
     }
     const edges = Object.values(n.edges).filter((e) => !e.deleted && mapping[e.from] && mapping[e.to]).map(
-      (e) => relationAction(n, "edge.create", { ...clone(e), from: mapping[e.from], to: mapping[e.to] })
+      (e) => relationAction(n, "edge.create", { ...clone(e), from: mapping[e.from], to: mapping[e.to] }, actor)
     );
     return { nodes, edges };
   }

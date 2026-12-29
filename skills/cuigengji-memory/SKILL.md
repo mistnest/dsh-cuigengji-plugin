@@ -24,10 +24,10 @@ description: 创建、补充、修改或归类人物与世界设定，维护原�
 
 若遇到旧版多画布设定库，首次整理调一次 `graph.workspace.ensure {requestId}` 即可无损转为顶层文件夹，随后重读新目录与版本。
 
-## 事实状态与知情边界
+## 卡片状态与知情边界
 
-- **区分事实与认知**：`status`（`active`/`stale`/`unconfirmed`/`retired`）由作者维护，`stale` 兼容旧资料，正文改动仅通过 `graph.get` 的 `sourceWarnings` 提示。搭配 `factType`（`fact`/`belief`/`misunderstanding`/`unconfirmed`/`plan`）。作者敲定的设定用 `active` + `fact`（尚无正文出场时 `sources` 留空即可，已落入正文的事件可附上真实 `{chapterId,revision}`）；角色单方面的误解或信念用 `belief` / `misunderstanding`；还在比选的构想标 `unconfirmed`。
-- **管好秘密范围**：涉及秘密或阶段性情报时，在 `knownBy` 填入知情角色卡 ID，用 `storyTime` 标明适用时期，帮助写作时守住人物视角边界。
+- **只用作者可见的状态字段**：`status` 只有作者在界面可见可改的 `active`（正常生效）、`unconfirmed`（待定草稿）、`retired`（已停用），以及兼容旧资料的 `stale`（待核对）；正文改动仅通过 `graph.get` 的 `sourceWarnings` 提示，不会自动改状态。敲定设定设为 `active`，还在比选的构想标 `unconfirmed`。
+- **知情边界与阶段限制直接写进正文**：谁知道某项秘密、某条设定是角色误解还是后续规划，直接用自然语言写在卡片 `content` / `summary` 里（必要时配合 `storyTime` 标明适用时期），保证你读到的与作者在界面看到、编辑的完全一致。
 
 ## 目录整理、历史恢复与配图
 

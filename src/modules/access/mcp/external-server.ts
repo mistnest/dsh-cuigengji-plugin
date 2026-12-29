@@ -26,7 +26,7 @@ const instructions = `请按作者的任务和当前连接开放的工具操作�
 按需检索设定与正文，cuigengji_chapter_search 可传 volumeId 限卷，null 仅查未分卷。
 已知多个 ID 时优先用 cuigengji_context_readMany，避免循环调用 chapter_get 或 graph_get。
 长章按 nextStart 续读，携带首次读取的 expectedRevision，避免拼接不同版本。
-未确认的设定卡、角色认知和未采用的规划不能当作已确认的正文事实。
+待定草稿（unconfirmed）、已停用（retired）设定卡和未采用的规划不能当作已确认的正文事实。
 审阅作者改稿时先用 cuigengji_chapter_history 列出保留版本。
 再用 cuigengji_chapter_diff 只看变化，默认比较上一保留版本与当前版本。
 有写权限且任务要求保存时，每次新写入使用唯一 requestId，原样重试复用同一 ID。

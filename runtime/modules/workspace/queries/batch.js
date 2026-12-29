@@ -31,12 +31,9 @@ function readBatch(novel, items) {
           summary: record.summary,
           type: record.type,
           status: record.status,
-          factType: record.factType,
           storyTime: record.storyTime,
           aliases: record.aliases,
-          knownBy: record.knownBy,
-          sources: record.sources,
-          dependsOn: record.dependsOn
+          sources: record.sources
         } : kind === "planning" ? { title: record.title, summary: record.summary, status: record.status } : { title: record.title, order: record.order, volumeId: record.volumeId };
         return {
           ok: true,

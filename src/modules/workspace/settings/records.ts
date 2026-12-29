@@ -42,6 +42,14 @@ export function memoryResult<T extends Row>(node: T) {
   const { versions, ...result } = node;
   return result;
 }
+export function agentMemoryResult<T extends Row>(node: T) {
+  const { versions, factType, knownBy, dependsOn, ...result } = node;
+  return result;
+}
+export function agentEdgeResult<T extends Row>(edge: T) {
+  const { summary, status, factType, storyTime, aliases, knownBy, dependsOn, sources, ...result } = edge;
+  return result;
+}
 function sources(novel: Novel, values: unknown = []) {
   if (!Array.isArray(values)) fail('INVALID_INPUT', 'sources 必须是数组');
   return values.map((s) => {
@@ -86,7 +94,7 @@ export function memoryFields(args: Row, novel: Novel, creating = false, optional
   }
   for (const [field, allowed, fallback] of [
     ['status', ['active', 'stale', 'unconfirmed', 'retired'], 'active'],
-    ['factType', ['fact', 'belief', 'misunderstanding', 'unconfirmed', 'plan'], 'unconfirmed'],
+    ['factType', ['fact', 'belief', 'misunderstanding', 'unconfirmed', 'plan'], 'fact'],
   ] satisfies [string, string[], string][]) {
     if (args[field] !== undefined && !allowed.includes(args[field])) fail('INVALID_INPUT', `${field}无效`);
     if (args[field] !== undefined || creating) result[field] = args[field] ?? fallback;

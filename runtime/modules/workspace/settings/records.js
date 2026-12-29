@@ -28,6 +28,14 @@ function memoryResult(node) {
   const { versions, ...result } = node;
   return result;
 }
+function agentMemoryResult(node) {
+  const { versions, factType, knownBy, dependsOn, ...result } = node;
+  return result;
+}
+function agentEdgeResult(edge) {
+  const { summary, status, factType, storyTime, aliases, knownBy, dependsOn, sources: sources2, ...result } = edge;
+  return result;
+}
 function sources(novel, values = []) {
   if (!Array.isArray(values)) fail("INVALID_INPUT", "sources \u5FC5\u987B\u662F\u6570\u7EC4");
   return values.map((s) => {
@@ -53,7 +61,7 @@ function memoryFields(args, novel, creating = false, optionalName = false) {
   }
   for (const [field, allowed, fallback] of [
     ["status", ["active", "stale", "unconfirmed", "retired"], "active"],
-    ["factType", ["fact", "belief", "misunderstanding", "unconfirmed", "plan"], "unconfirmed"]
+    ["factType", ["fact", "belief", "misunderstanding", "unconfirmed", "plan"], "fact"]
   ]) {
     if (args[field] !== void 0 && !allowed.includes(args[field])) fail("INVALID_INPUT", `${field}\u65E0\u6548`);
     if (args[field] !== void 0 || creating) result[field] = args[field] ?? fallback;
@@ -71,6 +79,8 @@ function memoryFields(args, novel, creating = false, optionalName = false) {
   return result;
 }
 export {
+  agentEdgeResult,
+  agentMemoryResult,
   appendMemoryVersion,
   ensureMemoryVersions,
   memoryFields,

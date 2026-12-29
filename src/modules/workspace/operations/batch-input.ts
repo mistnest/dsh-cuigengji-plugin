@@ -28,9 +28,9 @@ export function contentWrites(batch:boolean,external:boolean,reads?:readonly Rea
   const card={
     name:opt,summary:opt,content:opt,storyTime:opt,aliases:z.array(text).optional(),
     status:z.enum(['active','stale','unconfirmed','retired']).optional(),
-    factType:z.enum(['fact','belief','misunderstanding','unconfirmed','plan']).optional(),
-    knownBy:z.array(text).optional(),dependsOn:z.array(key).optional(),...(manuscript?{sources}:{}),
+    ...(manuscript?{sources}:{}),
   };
+  const relation={name:opt,content:opt};
   const edit={...card,nodeId:key,expectedRevision,patch};
   const plan={
     title:opt,summary:opt,content:opt,status:z.enum(['idea','selected','written','dropped']).optional(),
@@ -57,8 +57,8 @@ export function contentWrites(batch:boolean,external:boolean,reads?:readonly Rea
   add('graph.move','settings','调整设定卡所属文件夹，groupId 填已有文件夹 ID 或 null（移回根目录）。',{
     groupId:id.nullable(),members:z.array(z.strictObject({id:key,expectedRevision})).min(1).max(200),
   });
-  add('edge.create','settings','新建设定关系。',{...card,from:key,to:key});
-  add('edge.update','settings','修改设定关系。',{...card,from:key.optional(),to:key.optional(),edgeId:key,expectedRevision});
+  add('edge.create','settings','新建设定关系。',{...relation,from:key,to:key});
+  add('edge.update','settings','修改设定关系。',{...relation,from:key.optional(),to:key.optional(),edgeId:key,expectedRevision});
   if(!batch)add('edge.delete','settings','软删除一条设定关系并保留两端设定卡，须提供 expectedRevision 和 confirm:true。',{
     edgeId:id,expectedRevision:revision,confirm:z.literal(true),
   });

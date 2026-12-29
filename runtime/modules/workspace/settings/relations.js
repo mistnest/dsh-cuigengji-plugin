@@ -1,8 +1,9 @@
 import { memoryPageId } from "./rules/pages.js";
 import { cas, fail, get, record, touch } from "../operations/records.js";
-import { memoryFields } from "./records.js";
-function relationAction(novel, action, args) {
-  if (action === "edge.get") return get(novel.edges, args.edgeId, "\u5173\u7CFB");
+import { agentEdgeResult, memoryFields } from "./records.js";
+function relationAction(novel, action, args, actor) {
+  const present = (edge2) => actor?.kind === "agent" ? agentEdgeResult(edge2) : edge2;
+  if (action === "edge.get") return present(get(novel.edges, args.edgeId, "\u5173\u7CFB"));
   if (action === "edge.list") {
     const { pageId, nodeId, includeDeleted } = args;
     if (pageId !== void 0) memoryPageId(novel, pageId);
@@ -11,7 +12,7 @@ function relationAction(novel, action, args) {
       if (pageId !== void 0 && ![edge2.from, edge2.to].every((id) => (novel.nodes[id]?.pageId ?? null) === pageId))
         return false;
       return !nodeId || edge2.from === nodeId || edge2.to === nodeId;
-    });
+    }).map(present);
   }
   if (action === "edge.disconnect") {
     if (args.confirm !== true) fail("CONFIRM_REQUIRED", "\u65AD\u5F00\u9700\u8981 confirm:true");
@@ -29,7 +30,7 @@ function relationAction(novel, action, args) {
         edgeId: item.id,
         expectedRevision: item.expectedRevision,
         confirm: true
-      })
+      }, actor)
     );
   }
   if (!["edge.create", "edge.update", "edge.delete"].includes(action))
@@ -60,7 +61,7 @@ function relationAction(novel, action, args) {
     touch(edge);
   }
   touch(novel);
-  return edge;
+  return present(edge);
 }
 export {
   relationAction

@@ -2,10 +2,11 @@ import type { Novel } from '../novels/records.ts';
 import type { Row } from '../operations/record-reader.ts';
 import { memoryPageId } from './rules/pages.ts';
 import { cas, fail, get, record, touch } from '../operations/records.ts';
-import { memoryFields } from './records.ts';
+import { agentEdgeResult, memoryFields } from './records.ts';
 
-export function relationAction(novel: Novel, action: string, args: Row): unknown {
-  if (action === 'edge.get') return get(novel.edges, args.edgeId, '关系');
+export function relationAction(novel: Novel, action: string, args: Row, actor?: Row): unknown {
+  const present = (edge: Novel['edges'][string]) => (actor?.kind === 'agent' ? agentEdgeResult(edge) : edge);
+  if (action === 'edge.get') return present(get(novel.edges, args.edgeId, '关系'));
   if (action === 'edge.list') {
     const { pageId, nodeId, includeDeleted } = args;
     if (pageId !== undefined) memoryPageId(novel, pageId);
@@ -17,7 +18,7 @@ export function relationAction(novel: Novel, action: string, args: Row): unknown
       )
         return false;
       return !nodeId || edge.from === nodeId || edge.to === nodeId;
-    });
+    }).map(present);
   }
   if (action === 'edge.disconnect') {
     if (args.confirm !== true) fail('CONFIRM_REQUIRED', '断开需要 confirm:true');
@@ -40,7 +41,7 @@ export function relationAction(novel: Novel, action: string, args: Row): unknown
         edgeId: item.id,
         expectedRevision: item.expectedRevision,
         confirm: true,
-      }),
+      }, actor),
     );
   }
   if (!['edge.create', 'edge.update', 'edge.delete'].includes(action))
@@ -72,5 +73,5 @@ export function relationAction(novel: Novel, action: string, args: Row): unknown
     touch(edge);
   }
   touch(novel);
-  return edge;
+  return present(edge);
 }
